@@ -1,0 +1,22 @@
+#!/bin/zsh
+# Builds Gessy.app (menu-bar agent) next to this script.
+set -e
+cd "$(dirname "$0")"
+APP=Gessy.app
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
+swiftc -Osize -wmo -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/Gessy"
+cat > "$APP/Contents/Info.plist" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Gessy</string>
+<key>CFBundleIdentifier</key><string>local.gessy</string>
+<key>CFBundleExecutable</key><string>Gessy</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+PL
+strip -x "$APP/Contents/MacOS/Gessy"
+codesign --force --sign - "$APP"
+echo "Built $APP — run: open $APP"
