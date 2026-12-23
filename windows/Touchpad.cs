@@ -93,6 +93,7 @@ sealed class TouchpadReader : NativeWindow
                 if (bc[i].UsagePage == 0x0D && (bc[i].IsRange != 0 ? bc[i].Usage <= 0x47 && 0x47 <= bc[i].UsageMax : bc[i].Usage == 0x47))
                     d.HasConfidence = true;
         d.Ok = true;
+        Log.Write($"touchpad ready: fingerSlots={d.Links.Count} x={d.XMin}..{d.XMax} y={d.YMin}..{d.YMax} confidence={d.HasConfidence}");
         return d;
     }
 
@@ -124,7 +125,7 @@ sealed class TouchpadReader : NativeWindow
         foreach (var f in d.Cur)
         {
             if (!f.tip) continue;
-            if (!f.conf) palm = true;
+            if (!f.conf && Config.Current.PalmByConfidence) palm = true;
             if (n == 0) { x = f.x; y = f.y; }
             n++;
         }

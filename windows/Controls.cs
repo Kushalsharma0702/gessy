@@ -49,12 +49,19 @@ static class AsusKeyboard
     const uint IOCTL = 0x0022240C, DSTS = 0x53545344, DEVS = 0x53564544, KB_BACKLIGHT = 0x00050021;
     static Microsoft.Win32.SafeHandles.SafeFileHandle? handle;
     static bool tried;
+    public static int OpenError;
     public static bool Available { get { Open(); return handle is { IsInvalid: false }; } }
 
     static void Open()
     {
         if (tried) return; tried = true;
-        try { handle = CreateFile(@"\\.\ATKACPI", 0xC0000000, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero); } catch { }
+        try
+        {
+            handle = CreateFile(@"\\.\ATKACPI", 0xC0000000, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+            OpenError = handle.IsInvalid ? System.Runtime.InteropServices.Marshal.GetLastWin32Error() : 0;
+        }
+        catch { }
+        Log.Write($"ATKACPI open: {(handle is { IsInvalid: false } ? "ok" : "failed, win32 error " + OpenError)}");
     }
     static byte[]? Call(uint method, byte[] args)
     {
@@ -64,12 +71,14 @@ static class AsusKeyboard
         BitConverter.GetBytes((uint)args.Length).CopyTo(buf, 4);
         args.CopyTo(buf, 8);
         var o = new byte[16];
-        return DeviceIoControl(handle!, IOCTL, buf, buf.Length, o, o.Length, out _, IntPtr.Zero) ? o : null;
+        bool ok = DeviceIoControl(handle!, IOCTL, buf, buf.Length, o, o.Length, out _, IntPtr.Zero);
+        Log.Write($"ATKACPI method {method:X8} ok={ok} out={BitConverter.ToString(o, 0, 8)}");
+        return ok ? o : null;
     }
     public static int? GetLevel()
     {
         var o = Call(DSTS, BitConverter.GetBytes(KB_BACKLIGHT));
-        return o == null ? null : Math.Clamp(BitConverter.ToInt32(o, 0) & 3, 0, 3);
+        return o == null ? null : Math.Clamp(BitConverter.ToInt32(o, 0) & 0x7F, 0, 3);
     }
     public static void SetLevel(int level)
     {
@@ -164,8 +173,9 @@ static class Controls
         {
             using var s = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness");
             foreach (ManagementObject o in s.Get()) return Convert.ToInt32(o["CurrentBrightness"]) / 100.0;
+            Log.Write("WMI brightness: no panel reported (external monitor / unsupported)");
         }
-        catch { }
+        catch (Exception ex) { Log.Write("WMI brightness read failed: " + ex.Message); }
         return null;
     }
     public static void SetBrightness(double level)

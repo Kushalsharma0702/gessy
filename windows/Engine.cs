@@ -63,10 +63,10 @@ sealed class Engine
         }
         if (prevCount == 0) touchStart = now;
         prevCount = count;
-        if (palm) { if (mode != Mode.Dead) { Freeze(false); mode = Mode.Dead; } return; }
+        if (palm) { if (mode != Mode.Dead) { Log.Write("palm -> ignored"); Freeze(false); mode = Mode.Dead; } return; }
 
         double sinceKey = SecondsSinceKey();
-        if (mode == Mode.Idle && sinceKey < C.TypingGuard) { mode = Mode.Dead; return; }
+        if (mode == Mode.Idle && sinceKey < C.TypingGuard) { Log.Write($"typing guard ({sinceKey:F1}s since key) -> ignored"); mode = Mode.Dead; return; }
         if (mode != Mode.Idle && mode != Mode.Dead && sinceKey < 0.25) { Freeze(false); mode = Mode.Dead; return; }
         if (count >= 3)
         {
@@ -80,6 +80,7 @@ sealed class Engine
         {
             case Mode.Idle:
                 startX = x; startY = y; startT = now; maxMove = 0; mode = Mode.Pending;
+                Log.Write($"touch start x={x:F2} y={y:F2} target={Target(x, y) ?? "-"}");
                 StopTimer(ref holdTimer);
                 var t = Target(x, y);
                 if (t != null && C.Corners.TryGetValue(t, out var ca) && ca.Hold != null)
@@ -124,11 +125,12 @@ sealed class Engine
     void BeginDrag(double x, double y, double dx, double dy)
     {
         double e = C.EdgeWidth; baseX = x; baseY = y;
+        Log.Write($"drag begin start=({startX:F2},{startY:F2}) dx={dx:F2} dy={dy:F2} topMode={TopMode}");
         if (Math.Abs(dy) > Math.Abs(dx))
         {
             if (startX < e) { var v = Controls.GetVolume(); if (v != null) { startLevel = v.Value; mode = Mode.Volume; Freeze(true); return; } }
             else if (startX > 1 - e) { var b = Controls.GetBrightness(); if (b != null) { startLevel = b.Value; mode = Mode.Brightness; Freeze(true); return; } }
-            mode = Mode.Dead;
+            Log.Write("vertical drag not on a usable edge (or value unreadable) -> ignored"); mode = Mode.Dead;
         }
         else
         {
@@ -138,7 +140,7 @@ sealed class Engine
                 mode = Mode.Top; Freeze(true);
             }
             else if (startY < e) { mode = Mode.Bottom; Freeze(true); }
-            else mode = Mode.Dead;
+            else { Log.Write("horizontal drag not on top/bottom edge -> ignored"); mode = Mode.Dead; }
         }
     }
 

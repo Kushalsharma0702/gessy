@@ -62,17 +62,17 @@ sealed class SettingsForm : Form
             using var hi = new Pen(Color.FromArgb(140, 255, 255, 255)); e.Graphics.DrawLine(hi, 1, 0, panel.Width - 2, 0);
         };
         Controls.Add(panel);
-        heading.AutoSize = true; heading.Font = new Font("Consolas", 16f, FontStyle.Bold); heading.Location = new Point(20, 18);
+        heading.AutoSize = true; heading.UseMnemonic = false; heading.Font = new Font("Consolas", 12.5f, FontStyle.Bold); heading.Location = new Point(20, 18);
         heading.BackColor = Color.Transparent; panel.Controls.Add(heading);
 
         for (int i = 0; i < 4; i++)
         {
             int top = 66 + i * 90, row = i;
-            var lab = new Label { Text = RowNames[i], AutoSize = true, Location = new Point(20, top), ForeColor = Color.Silver, BackColor = Color.Transparent };
+            var lab = new Label { Text = RowNames[i], UseMnemonic = false, AutoSize = true, Location = new Point(20, top), ForeColor = Color.Silver, BackColor = Color.Transparent };
             var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(24, 24, 24), ForeColor = Color.White, Location = new Point(20, top + 26), Width = 112 };
             cb.Items.AddRange(new object[] { "- NONE", "APP", "URL", "SHELL" });
             var tb = new TextBox { BorderStyle = BorderStyle.FixedSingle, BackColor = Color.Black, ForeColor = Color.White, Location = new Point(140, top + 26), Width = 150, Font = new Font("Consolas", 10f) };
-            var br = Flat("APPS...", new Rectangle(298, top + 24, 72, 28));
+            var br = Flat("APPS", new Rectangle(298, top + 24, 72, 28));
             cb.SelectedIndexChanged += (_, _) => { Refresh(row); Commit(); };
             tb.TextChanged += (_, _) => Commit();
             br.Click += (_, _) =>
@@ -90,7 +90,7 @@ sealed class SettingsForm : Form
 
     static Button Flat(string text, Rectangle r)
     {
-        var b = new Button { Text = text, Bounds = r, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.White, Font = new Font("Consolas", 8.5f, FontStyle.Bold) };
+        var b = new Button { Text = text, UseMnemonic = false, Bounds = r, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.White, Font = new Font("Consolas", 8.5f, FontStyle.Bold) };
         b.FlatAppearance.BorderColor = Color.FromArgb(110, 110, 110); b.FlatAppearance.MouseOverBackColor = Color.FromArgb(55, 55, 55);
         return b;
     }

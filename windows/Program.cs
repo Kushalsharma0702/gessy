@@ -22,7 +22,7 @@ static class Program
 
         if (args.Contains("--check"))
         {
-            MessageBox.Show($"Precision touchpads: {pad.DeviceCount} (listed after first touch)\nVolume: {Controls.GetVolume()?.ToString("P0") ?? "n/a"}\nBrightness: {Controls.GetBrightness()?.ToString("P0") ?? "n/a"}\nASUS keyboard backlight: {(AsusKeyboard.Available ? "found, level " + AsusKeyboard.GetLevel() : "not found")}\nConfig: {Config.FilePath}", "Gessy check");
+            MessageBox.Show($"Precision touchpads: {pad.DeviceCount} (listed after first touch)\nVolume: {Controls.GetVolume()?.ToString("P0") ?? "n/a"}\nBrightness: {Controls.GetBrightness()?.ToString("P0") ?? "n/a"}\nASUS keyboard backlight: {(AsusKeyboard.Available ? "found, level " + AsusKeyboard.GetLevel() : "NOT found (win32 error " + AsusKeyboard.OpenError + ")")}\nTop swipe mode: {Engine.TopMode}\nConfig: {Config.FilePath}", "Gessy check");
         }
 
         // swallow the tap-to-click that a corner tap generates

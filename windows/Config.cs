@@ -29,6 +29,8 @@ public class Config
     public string TopSwipe { get; set; } = "auto";        // "auto" (keyboard backlight on ASUS, else media tracks) | "keyboard" | "media" | "none"
     public string BottomSwipe { get; set; } = "desktops"; // "desktops" | "none"
     public bool SuppressCornerClicks { get; set; } = true;
+    public bool PalmByConfidence { get; set; } = false;   // treat Windows "low confidence" contacts as palms (can swallow genuine edge touches)
+    public bool Debug { get; set; } = false;               // write %APPDATA%\Gessy\gessy.log
     public Dictionary<string, CornerActions> Corners { get; set; } = new()
     {
         ["topLeft"]     = new() { Double = new() { Type = "app", Value = "msedge" } },
