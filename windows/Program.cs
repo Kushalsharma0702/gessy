@@ -22,7 +22,7 @@ static class Program
 
         if (args.Contains("--check"))
         {
-            MessageBox.Show($"Precision touchpads: {pad.DeviceCount} (listed after first touch)\nVolume: {Controls.GetVolume()?.ToString("P0") ?? "n/a"}\nBrightness: {Controls.GetBrightness()?.ToString("P0") ?? "n/a"}\nConfig: {Config.FilePath}", "Gessy check");
+            MessageBox.Show($"Precision touchpads: {pad.DeviceCount} (listed after first touch)\nVolume: {Controls.GetVolume()?.ToString("P0") ?? "n/a"}\nBrightness: {Controls.GetBrightness()?.ToString("P0") ?? "n/a"}\nASUS keyboard backlight: {(AsusKeyboard.Available ? "found, level " + AsusKeyboard.GetLevel() : "not found")}\nConfig: {Config.FilePath}", "Gessy check");
         }
 
         // swallow the tap-to-click that a corner tap generates
@@ -34,6 +34,8 @@ static class Program
             return CallNextHookEx(mouseHook, code, w, l);
         };
         mouseHook = SetWindowsHookEx(14, hookProc, GetModuleHandle(null), 0);
+
+        if (AppCatalog.NeedsRefresh) Task.Run(AppCatalog.Refresh);   // so app names resolve and the picker opens instantly
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Settings...", null, (_, _) => SettingsForm.ShowSingle());

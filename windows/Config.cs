@@ -25,7 +25,8 @@ public class Config
     public double BrightnessGain { get; set; } = 1.4;
     public double HoldTime { get; set; } = 0.6;
     public double TypingGuard { get; set; } = 1.0;
-    public string TopSwipe { get; set; } = "media";       // "media" (prev/next track) | "none"
+    public double KeyboardGain { get; set; } = 1.4;
+    public string TopSwipe { get; set; } = "auto";        // "auto" (keyboard backlight on ASUS, else media tracks) | "keyboard" | "media" | "none"
     public string BottomSwipe { get; set; } = "desktops"; // "desktops" | "none"
     public bool SuppressCornerClicks { get; set; } = true;
     public Dictionary<string, CornerActions> Corners { get; set; } = new()

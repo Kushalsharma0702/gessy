@@ -72,13 +72,13 @@ sealed class SettingsForm : Form
             var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(24, 24, 24), ForeColor = Color.White, Location = new Point(20, top + 26), Width = 112 };
             cb.Items.AddRange(new object[] { "- NONE", "APP", "URL", "SHELL" });
             var tb = new TextBox { BorderStyle = BorderStyle.FixedSingle, BackColor = Color.Black, ForeColor = Color.White, Location = new Point(140, top + 26), Width = 150, Font = new Font("Consolas", 10f) };
-            var br = Flat("BROWSE", new Rectangle(298, top + 24, 72, 28));
+            var br = Flat("APPS...", new Rectangle(298, top + 24, 72, 28));
             cb.SelectedIndexChanged += (_, _) => { Refresh(row); Commit(); };
             tb.TextChanged += (_, _) => Commit();
             br.Click += (_, _) =>
             {
-                using var dlg = new OpenFileDialog { Filter = "Programs|*.exe;*.lnk;*.bat|All files|*.*" };
-                if (dlg.ShowDialog(this) == DialogResult.OK) tb.Text = dlg.FileName;
+                using var pick = new AppPicker();
+                if (pick.ShowDialog(this) == DialogResult.OK && pick.Chosen != null) tb.Text = pick.Chosen;
             };
             combos[i] = cb; boxes[i] = tb; browses[i] = br;
             rowControls[i] = new Control[] { lab, cb, tb, br };
@@ -212,7 +212,7 @@ sealed class SettingsForm : Form
             var cen = new StringFormat { Alignment = StringAlignment.Center };
             g.DrawString("VOL\n^ v", f, tb, new RectangleF(p.Left + 6, p.Top + p.Height / 2f - 38, 48, 30), cen);
             g.DrawString("BRIGHT\n^ v", f, tb, new RectangleF(p.Right - 58, p.Top + p.Height / 2f - 38, 52, 30), cen);
-            g.DrawString("TRACKS  < >", f, tb, new RectangleF(p.Left + p.Width / 2f - 80, p.Top + 10, 160, 14), cen);
+            g.DrawString(Engine.TopMode == "keyboard" ? "KEYBOARD  < >" : "TRACKS  < >", f, tb, new RectangleF(p.Left + p.Width / 2f - 80, p.Top + 10, 160, 14), cen);
             g.DrawString("DESKTOPS  < >", f, tb, new RectangleF(p.Left + p.Width / 2f - 80, p.Bottom - 26, 160, 14), cen);
 
             foreach (var k in Edges)
@@ -235,5 +235,54 @@ sealed class SettingsForm : Form
             else { using var pn = new Pen(Color.FromArgb(90, ink)); g.DrawEllipse(pn, r); }
         }
         static GraphicsPath Round(Rectangle r, int rad) => Hud.Round(r, rad);
+    }
+}
+
+/// Searchable list of installed apps (like the Start menu), plus a "browse for file" fallback.
+sealed class AppPicker : Form
+{
+    public string? Chosen;
+    readonly ListBox list = new(); readonly TextBox search = new(); List<AppCatalog.Entry> all = new();
+
+    public AppPicker()
+    {
+        Text = "Pick an app"; ClientSize = new Size(380, 480); BackColor = Color.Black; ForeColor = Color.White;
+        StartPosition = FormStartPosition.CenterParent; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+        Font = new Font("Consolas", 10f);
+        search.SetBounds(12, 12, 356, 26); search.BackColor = Color.FromArgb(20, 20, 20); search.ForeColor = Color.White; search.BorderStyle = BorderStyle.FixedSingle;
+        list.SetBounds(12, 48, 356, 372); list.BackColor = Color.FromArgb(10, 10, 10); list.ForeColor = Color.White; list.BorderStyle = BorderStyle.FixedSingle;
+        var file = new Button { Text = "BROWSE FOR A FILE...", Bounds = new Rectangle(12, 432, 170, 34), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.White };
+        var ok = new Button { Text = "SELECT", Bounds = new Rectangle(268, 432, 100, 34), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
+        file.FlatAppearance.BorderColor = Color.Gray; ok.FlatAppearance.BorderColor = Color.White;
+        Controls.AddRange(new Control[] { search, list, file, ok });
+        AcceptButton = ok;
+
+        list.Items.Add("Loading apps...");
+        all = AppCatalog.Cached().ToList();
+        if (all.Count > 0) Fill();
+        if (all.Count == 0 || AppCatalog.NeedsRefresh)
+            Task.Run(AppCatalog.Refresh).ContinueWith(t => { if (IsDisposed) return; BeginInvoke(() => { if (t.Result.Count > 0) { all = t.Result; Fill(); } }); });
+
+        search.TextChanged += (_, _) => Fill();
+        list.DoubleClick += (_, _) => Pick();
+        ok.Click += (_, _) => Pick();
+        file.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Filter = "Programs|*.exe;*.lnk;*.bat|All files|*.*" };
+            if (dlg.ShowDialog(this) == DialogResult.OK) { Chosen = dlg.FileName; DialogResult = DialogResult.OK; }
+        };
+        Shown += (_, _) => search.Focus();
+    }
+    void Fill()
+    {
+        var q = search.Text.Trim();
+        list.BeginUpdate(); list.Items.Clear();
+        foreach (var e in all.Where(e => q.Length == 0 || e.Name.Contains(q, StringComparison.OrdinalIgnoreCase))) list.Items.Add(e.Name);
+        if (list.Items.Count > 0) list.SelectedIndex = 0;
+        list.EndUpdate();
+    }
+    void Pick()
+    {
+        if (list.SelectedItem is string name && all.Any(e => e.Name == name)) { Chosen = name; DialogResult = DialogResult.OK; }
     }
 }

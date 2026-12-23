@@ -18,7 +18,8 @@ sealed class Engine
     double startX, startY, startT, baseX, baseY, startLevel, maxMove;
     bool frozen;
     int prevCount, mfMax; double touchStart, mfX, mfY, mfMove; bool mfBad;
-    string? tapTarget; int tapCount;
+    string? tapTarget; int tapCount; int startKb, lastKb;
+    public static string TopMode => C.TopSwipe == "auto" ? (AsusKeyboard.Available ? "keyboard" : "media") : C.TopSwipe;
     System.Windows.Forms.Timer? tapTimer, holdTimer;
 
     string? Corner(double x, double y)
@@ -103,8 +104,14 @@ sealed class Engine
                 double l = Math.Clamp(startLevel + (y - baseY) * C.BrightnessGain, 0, 1);
                 Controls.SetBrightness(l); Hud.Show("Brightness", l); break;
             }
+            case Mode.Top when TopMode == "keyboard":
+            {
+                int lv = (int)Math.Round(Math.Clamp(startKb + (x - baseX) * C.KeyboardGain * 3, 0, 3));
+                if (lv != lastKb) { lastKb = lv; AsusKeyboard.SetLevel(lv); }
+                Hud.Show("Keyboard backlight", lv / 3.0); break;
+            }
             case Mode.Top:
-                if (C.TopSwipe == "media" && Math.Abs(x - baseX) > 0.25)
+                if (TopMode == "media" && Math.Abs(x - baseX) > 0.25)
                 { bool next = x > baseX; Controls.Track(next); Hud.Show(next ? "Next track  >" : "<  Previous track", null); baseX = x; }
                 break;
             case Mode.Bottom:
@@ -125,7 +132,11 @@ sealed class Engine
         }
         else
         {
-            if (startY > 1 - e) { mode = Mode.Top; Freeze(true); }
+            if (startY > 1 - e)
+            {
+                if (TopMode == "keyboard") { startKb = lastKb = AsusKeyboard.GetLevel() ?? 0; }
+                mode = Mode.Top; Freeze(true);
+            }
             else if (startY < e) { mode = Mode.Bottom; Freeze(true); }
             else mode = Mode.Dead;
         }
