@@ -1,4 +1,5 @@
-<h1 align="center">GESSY</h1>
+<p align="center"><img src="docs/banner.png" alt="Gessy — trackpad edge and corner gestures" width="900"></p>
+
 <p align="center"><b>Turn the edges and corners of your laptop trackpad into controls.</b><br>
 Swipe up the left edge for volume. Double-tap a corner to open an app. Tiny, private, no cloud.</p>
 
@@ -163,6 +164,7 @@ Sources/        macOS app (main.swift = engine, Settings.swift = UI)
 windows/        Windows app (Engine.cs, Touchpad.cs, Controls.cs, SettingsForm.cs …)
 install.sh      macOS one-command installer      uninstall.sh  /  windows\uninstall.ps1
 sign-identity.sh  creates the stable local signing identity
+assets/         logo + app icons (AppIcon.icns, Gessy.ico)      tools/make-logo.swift  regenerates them
 ```
 
 ## Roadmap

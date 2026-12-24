@@ -47,7 +47,9 @@ static class Program
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit Gessy", null, (_, _) => Application.Exit());
 
-        var tray = new NotifyIcon { Icon = MakeIcon(), Text = "Gessy", Visible = true, ContextMenuStrip = menu };
+        Icon appIcon;
+        try { appIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? MakeIcon(); } catch { appIcon = MakeIcon(); }
+        var tray = new NotifyIcon { Icon = appIcon, Text = "Gessy", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => SettingsForm.ShowSingle();
 
         var ui = new System.Windows.Forms.Timer { Interval = 100 };   // wakes only to check the "open settings" signal

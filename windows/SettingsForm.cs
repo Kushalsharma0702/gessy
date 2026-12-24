@@ -315,6 +315,7 @@ sealed class SettingsForm : Form
 
     SettingsForm()
     {
+        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
         Text = "Gessy"; ClientSize = new Size(1180, 620); BackColor = Ui.Bg; ForeColor = Ui.Text;
         StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; DoubleBuffered = true;
 

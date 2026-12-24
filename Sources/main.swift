@@ -507,6 +507,21 @@ func installClickTap() {
 
 // MARK: - App
 
+/// Menu-bar glyph: a trackpad outline, a swipe trail and the "selected corner" dot. Template, so it follows light/dark.
+func menuBarIcon() -> NSImage {
+    let img = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
+        NSColor.black.set()
+        let pad = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 1.5, width: 17, height: 13), xRadius: 3.6, yRadius: 3.6)
+        pad.lineWidth = 1.5; pad.stroke()
+        NSBezierPath(ovalIn: NSRect(x: 11.6, y: 8.2, width: 4.2, height: 4.2)).fill()
+        let t = NSBezierPath(); t.move(to: NSPoint(x: 5.5, y: 4.6)); t.line(to: NSPoint(x: 5.5, y: 9.6))
+        t.lineWidth = 1.6; t.lineCapStyle = .round; t.stroke()
+        return true
+    }
+    img.isTemplate = true
+    return img
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     var toggle: NSMenuItem!
@@ -520,7 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "hand.point.up.left.fill", accessibilityDescription: "Gessy")
+        item.button?.image = menuBarIcon()
         let m = NSMenu()
         toggle = NSMenuItem(title: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "")
         toggle.state = .on; toggle.target = self

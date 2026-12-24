@@ -3,7 +3,8 @@
 set -e
 cd "$(dirname "$0")"
 APP=Gessy.app
-rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 swiftc -Osize -wmo -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/Gessy"
 cat > "$APP/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
@@ -12,6 +13,7 @@ cat > "$APP/Contents/Info.plist" <<PL
 <key>CFBundleName</key><string>Gessy</string>
 <key>CFBundleIdentifier</key><string>local.gessy</string>
 <key>CFBundleExecutable</key><string>Gessy</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><true/>
