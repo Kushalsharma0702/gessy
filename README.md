@@ -169,5 +169,10 @@ sign-identity.sh  creates the stable local signing identity
 Per-app gesture profiles · pause in full-screen apps · drawing letters · a Linux port.
 Ideas and pull requests are welcome.
 
+## More from Aurocode
+Gessy is built by [Aurocode](https://aurocode.in). Also from us:
+
+- **[SyncUp](https://syncup.aurocode.in/)** — a proposal manager for freelancers and agencies: share proposals with clients, track tasks and progress, and chat in one client portal.
+
 ## License
 [MIT](LICENSE) © Kushal Sharma
