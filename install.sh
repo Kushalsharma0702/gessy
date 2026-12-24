@@ -41,6 +41,11 @@ else
   open "$DEST"
 fi
 
-echo "▸ Last step: switch Gessy ON in Privacy & Security → Accessibility (opening it now)"
-open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" || true
+if "$DEST/Contents/MacOS/Gessy" --check 2>/dev/null | grep -q "accessibility trusted: true"; then
+  echo "▸ Accessibility permission already granted — nothing to do."
+else
+  echo "▸ One-time step: switch Gessy ON in Privacy & Security → Accessibility (opening it now)."
+  echo "  (If Gessy is already listed, remove it with “−” and add it again, then it will stay granted across restarts and updates.)"
+  open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" || true
+fi
 echo "✓ Done. Look for the hand icon in the menu bar → Settings…"

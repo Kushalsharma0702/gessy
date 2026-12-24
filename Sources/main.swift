@@ -487,7 +487,10 @@ func startMultitouch() -> Int {
 
 // MARK: - Click suppression for corner taps
 
+var clickTapInstalled = false
+
 func installClickTap() {
+    if clickTapInstalled { return }
     let mask: CGEventMask = [CGEventType.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
         .reduce(0) { $0 | (1 << CGEventMask($1.rawValue)) }
     guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -499,6 +502,7 @@ func installClickTap() {
     let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
     CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
     CGEvent.tapEnable(tap: tap, enable: true)
+    clickTapInstalled = true
 }
 
 // MARK: - App
@@ -506,9 +510,15 @@ func installClickTap() {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     var toggle: NSMenuItem!
+    var grant: NSMenuItem!
+    var trustTimer: Timer?
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+        // Ask for Accessibility at most once ever; after that stay quiet and just watch for it being granted.
+        if !AXIsProcessTrusted() && !UserDefaults.standard.bool(forKey: "askedAccessibility") {
+            UserDefaults.standard.set(true, forKey: "askedAccessibility")
+            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+        }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "hand.point.up.left.fill", accessibilityDescription: "Gessy")
         let m = NSMenu()
@@ -518,13 +528,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         m.addItem(withTitle: "Open Config File", action: #selector(openConfig), keyEquivalent: "").target = self
         m.removeItem(at: m.items.count - 1)
+        grant = NSMenuItem(title: "⚠︎ Grant Accessibility Access…", action: #selector(openAccessibility), keyEquivalent: "")
+        grant.target = self
+        m.insertItem(grant, at: 0)
         m.addItem(withTitle: "Open Config…", action: #selector(openConfig), keyEquivalent: "").target = self
         m.addItem(withTitle: "Reload Config", action: #selector(reload), keyEquivalent: "").target = self
         m.addItem(.separator())
         m.addItem(withTitle: "Quit Gessy", action: #selector(quit), keyEquivalent: "q").target = self
         item.menu = m
         if startMultitouch() == 0 { NSLog("gessy: no multitouch devices found") }
-        installClickTap()
+        refreshTrust()
+        if !AXIsProcessTrusted() {   // poll quietly until the permission is granted, then finish setup — no restart needed
+            trustTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
+                self?.refreshTrust(); if AXIsProcessTrusted() { t.invalidate() }
+            }
+        }
+    }
+    func refreshTrust() {
+        let ok = AXIsProcessTrusted()
+        grant.isHidden = ok
+        item.button?.title = ok ? "" : " !"
+        if ok { installClickTap() }
+    }
+    @objc func openAccessibility() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
     @objc func openSettings() { SettingsController.show() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows f: Bool) -> Bool { SettingsController.show(); return true }

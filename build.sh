@@ -18,5 +18,11 @@ cat > "$APP/Contents/Info.plist" <<PL
 </dict></plist>
 PL
 strip -x "$APP/Contents/MacOS/Gessy"
-codesign --force --sign - "$APP"
+# Sign with a stable local identity so the Accessibility permission survives rebuilds/restarts.
+if ./sign-identity.sh && codesign --force --sign "Gessy Local Signing" "$APP" 2>/dev/null; then
+  echo "Signed with stable identity 'Gessy Local Signing'"
+else
+  echo "WARNING: could not use a stable signing identity; falling back to ad-hoc (macOS will re-ask for permission after each rebuild)"
+  codesign --force --sign - "$APP"
+fi
 echo "Built $APP — run: open $APP"
