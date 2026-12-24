@@ -1,164 +1,256 @@
 import Cocoa
 
-// MARK: - Futuristic styling helpers
+// MARK: - Design tokens
 
-enum Neon {
-    static let bg      = NSColor.black
-    static let panel   = NSColor(white: 0.055, alpha: 1)
-    static let cyan    = NSColor(white: 0.80, alpha: 1)   // silver accent
-    static let magenta = NSColor.white                    // selected / highlight
-    static let dim     = NSColor(white: 1, alpha: 0.45)
+enum UI {
+    static let bg    = NSColor(srgbRed: 0.039, green: 0.039, blue: 0.043, alpha: 1)
+    static let panel = NSColor(srgbRed: 0.062, green: 0.062, blue: 0.066, alpha: 1)
+    static let line  = NSColor.white.withAlphaComponent(0.10)
+    static let cream = NSColor(srgbRed: 0.92, green: 0.865, blue: 0.80, alpha: 1)
+    static let text  = NSColor.white.withAlphaComponent(0.92)
+    static let dim   = NSColor.white.withAlphaComponent(0.42)
+    static let green = NSColor(srgbRed: 0.20, green: 0.84, blue: 0.29, alpha: 1)
+
     static func mono(_ s: CGFloat, _ w: NSFont.Weight = .regular) -> NSFont { .monospacedSystemFont(ofSize: s, weight: w) }
-}
 
-func neonText(_ t: String, size: CGFloat, color: NSColor, weight: NSFont.Weight = .regular, kern: CGFloat = 2,
-              glow: Bool = false, frame: NSRect) -> NSTextField {
-    let l = NSTextField(labelWithString: "")
-    l.attributedStringValue = NSAttributedString(string: t, attributes: [
-        .font: Neon.mono(size, weight), .foregroundColor: color, .kern: kern])
-    l.frame = frame
-    if glow {
-        l.wantsLayer = true
-        let sh = NSShadow(); sh.shadowColor = color.withAlphaComponent(0.55); sh.shadowBlurRadius = 8
-        sh.shadowOffset = NSSize(width: 0, height: -2)
-        l.shadow = sh
+    static func symbol(_ name: String, _ size: CGFloat = 14, _ weight: NSFont.Weight = .regular) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: weight))
     }
-    return l
+    static func tinted(_ img: NSImage, _ color: NSColor) -> NSImage {
+        let i = img.copy() as! NSImage
+        i.lockFocus(); color.set(); NSRect(origin: .zero, size: i.size).fill(using: .sourceAtop); i.unlockFocus()
+        i.isTemplate = false
+        return i
+    }
+    static func label(_ t: String, _ size: CGFloat, _ w: NSFont.Weight = .regular, _ color: NSColor = UI.text,
+                      kern: CGFloat = 0, oblique: Bool = false, frame: NSRect) -> NSTextField {
+        let l = NSTextField(labelWithString: "")
+        var a: [NSAttributedString.Key: Any] = [.font: mono(size, w), .foregroundColor: color, .kern: kern]
+        if oblique { a[.obliqueness] = 0.2 }
+        l.attributedStringValue = NSAttributedString(string: t, attributes: a)
+        l.frame = frame
+        return l
+    }
+    static func rule(_ f: NSRect) -> NSView {
+        let v = FView(frame: f); v.wantsLayer = true; v.layer?.backgroundColor = line.cgColor; return v
+    }
+
+    /// Icon for an app given its friendly name or a path to a .app
+    static var iconCache: [String: NSImage] = [:]
+    static func appIcon(_ name: String) -> NSImage? {
+        if let c = iconCache[name] { return c }
+        var candidates = [name]
+        for dir in ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
+                    NSHomeDirectory() + "/Applications"] { candidates.append("\(dir)/\(name).app") }
+        for p in candidates where p.hasSuffix(".app") && FileManager.default.fileExists(atPath: p) {
+            let i = NSWorkspace.shared.icon(forFile: p); iconCache[name] = i; return i
+        }
+        return nil
+    }
 }
 
-func neonButton(_ title: String, color: NSColor, frame: NSRect, target: AnyObject, action: Selector) -> NSButton {
-    let b = NSButton(frame: frame)
-    b.isBordered = false; b.wantsLayer = true
-    b.layer?.cornerRadius = 7; b.layer?.borderWidth = 1
-    b.layer?.borderColor = color.withAlphaComponent(0.45).cgColor
-    b.layer?.backgroundColor = NSColor(white: 0.13, alpha: 1).cgColor
-    b.layer?.shadowColor = NSColor.white.cgColor; b.layer?.shadowOpacity = 0.12
-    b.layer?.shadowOffset = CGSize(width: 0, height: 1); b.layer?.shadowRadius = 0   // top-edge bevel light
-    let depth = CALayer()
-    depth.frame = CGRect(x: 0, y: -3, width: frame.width, height: frame.height)
-    depth.cornerRadius = 7; depth.backgroundColor = NSColor(white: 0.03, alpha: 1).cgColor
-    depth.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor; depth.borderWidth = 1
-    b.layer?.insertSublayer(depth, at: 0)
-    b.attributedTitle = NSAttributedString(string: title, attributes: [
-        .font: Neon.mono(10, .semibold), .foregroundColor: color, .kern: 1.5])
-    b.target = target; b.action = action
-    return b
+class FView: NSView { override var isFlipped: Bool { true } }
+
+// MARK: - Dropdown (icon + label + chevron, opens a menu)
+
+final class DropdownView: FView {
+    var items: [(String, String)] = []   // (title, SF symbol)
+    var selected = 0 { didSet { needsDisplay = true } }
+    var onChange: ((Int) -> Void)?
+    var enabledLook = true
+
+    override func draw(_ dirty: NSRect) {
+        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        NSColor.white.withAlphaComponent(0.04).setFill(); r.fill()
+        UI.line.setStroke(); r.lineWidth = 1; r.stroke()
+        guard selected < items.count else { return }
+        let (t, s) = items[selected]
+        if let img = UI.symbol(s, 13) {
+            let tinted = UI.tinted(img, UI.text)
+            tinted.draw(in: NSRect(x: 12, y: (bounds.height - tinted.size.height) / 2, width: tinted.size.width, height: tinted.size.height))
+        }
+        NSAttributedString(string: t, attributes: [.font: UI.mono(13, .medium), .foregroundColor: UI.text])
+            .draw(at: NSPoint(x: 38, y: (bounds.height - 16) / 2))
+        if let ch = UI.symbol("chevron.down", 9, .semibold) {
+            let c = UI.tinted(ch, UI.dim)
+            c.draw(in: NSRect(x: bounds.width - 22, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height))
+        }
+    }
+    override func mouseDown(with e: NSEvent) {
+        let m = NSMenu()
+        for (i, it) in items.enumerated() {
+            let mi = NSMenuItem(title: it.0, action: #selector(pick(_:)), keyEquivalent: "")
+            mi.target = self; mi.tag = i; mi.image = UI.symbol(it.1, 13)
+            mi.state = i == selected ? .on : .off
+            m.addItem(mi)
+        }
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 4), in: self)
+    }
+    @objc func pick(_ s: NSMenuItem) { selected = s.tag; onChange?(s.tag) }
+}
+
+// MARK: - Value field (leading icon + text)
+
+final class FieldBox: FView {
+    let icon = NSImageView(), field = NSTextField()
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        icon.frame = NSRect(x: 10, y: (frame.height - 20) / 2, width: 20, height: 20); icon.imageScaling = .scaleProportionallyUpOrDown
+        field.frame = NSRect(x: 38, y: (frame.height - 18) / 2, width: frame.width - 48, height: 18)
+        field.isBordered = false; field.drawsBackground = false; field.focusRingType = .none
+        field.font = UI.mono(13); field.textColor = UI.text
+        addSubview(icon); addSubview(field)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirty: NSRect) {
+        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        NSColor.black.withAlphaComponent(0.35).setFill(); r.fill()
+        UI.line.setStroke(); r.lineWidth = 1; r.stroke()
+    }
+}
+
+// MARK: - Segmented selector and pill button
+
+final class SegmentedView: FView {
+    var items: [(String, String)] = []   // (title, key)
+    var selectedKey: String? { didSet { needsDisplay = true } }
+    var onSelect: ((String) -> Void)?
+    override func draw(_ dirty: NSRect) {
+        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 14, yRadius: 14)
+        NSColor.white.withAlphaComponent(0.035).setFill(); r.fill(); UI.line.setStroke(); r.stroke()
+        let w = bounds.width / CGFloat(items.count)
+        for (i, it) in items.enumerated() {
+            let cell = NSRect(x: CGFloat(i) * w, y: 0, width: w, height: bounds.height)
+            let sel = it.1 == selectedKey
+            if sel {
+                let p = NSBezierPath(roundedRect: cell.insetBy(dx: 4, dy: 4), xRadius: 11, yRadius: 11)
+                UI.cream.setFill(); p.fill()
+            } else if i > 0 && items[i - 1].1 != selectedKey {
+                UI.line.setFill(); NSRect(x: cell.minX, y: 12, width: 1, height: bounds.height - 24).fill()
+            }
+            let s = NSAttributedString(string: it.0, attributes: [.font: NSFont.systemFont(ofSize: 13.5, weight: .medium),
+                                                                 .foregroundColor: sel ? NSColor(white: 0.08, alpha: 1) : UI.text.withAlphaComponent(0.85)])
+            s.draw(at: NSPoint(x: cell.midX - s.size().width / 2, y: (bounds.height - s.size().height) / 2))
+        }
+    }
+    override func mouseDown(with e: NSEvent) {
+        let x = convert(e.locationInWindow, from: nil).x
+        let i = min(items.count - 1, max(0, Int(x / (bounds.width / CGFloat(items.count)))))
+        selectedKey = items[i].1; onSelect?(items[i].1)
+    }
+}
+
+final class PillButton: FView {
+    var title = ""
+    var selected = false { didSet { needsDisplay = true } }
+    var onClick: (() -> Void)?
+    override func draw(_ dirty: NSRect) {
+        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 13, yRadius: 13)
+        (selected ? UI.cream : NSColor.white.withAlphaComponent(0.06)).setFill(); r.fill()
+        if !selected { UI.line.setStroke(); r.stroke() }
+        let s = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13.5, weight: .medium),
+                                                              .foregroundColor: selected ? NSColor(white: 0.08, alpha: 1) : UI.text])
+        s.draw(at: NSPoint(x: (bounds.width - s.size().width) / 2, y: (bounds.height - s.size().height) / 2))
+    }
+    override func mouseDown(with e: NSEvent) { onClick?() }
 }
 
 // MARK: - Trackpad schematic
 
-final class TrackpadView: NSView {
+final class PadView: FView {
     static let corners = ["topLeft", "topRight", "bottomLeft", "bottomRight"]
     static let edges = ["edgeTop", "edgeBottom", "edgeLeft", "edgeRight"]
-    static let names = ["topLeft": "TOP LEFT", "topRight": "TOP RIGHT", "bottomLeft": "BOTTOM LEFT", "bottomRight": "BOTTOM RIGHT",
-                        "edgeTop": "TOP EDGE", "edgeBottom": "BOTTOM EDGE", "edgeLeft": "LEFT EDGE", "edgeRight": "RIGHT EDGE",
-                        "threeFinger": "3-FINGER TAP", "fourFinger": "4-FINGER TAP"]
+    static let names = ["topLeft": "Top Left", "topRight": "Top Right", "bottomLeft": "Bottom Left", "bottomRight": "Bottom Right",
+                        "edgeTop": "Top Edge", "edgeBottom": "Bottom Edge", "edgeLeft": "Left Edge", "edgeRight": "Right Edge",
+                        "threeFinger": "3-Finger Tap", "fourFinger": "4-Finger Tap"]
     var selected = "topRight" { didSet { needsDisplay = true } }
     var onSelect: ((String) -> Void)?
-    var pad: NSRect { bounds.insetBy(dx: 18, dy: 18).offsetBy(dx: 0, dy: 6) }
 
     func center(_ k: String) -> NSPoint {
-        let p = pad, i: CGFloat = 52
+        let w = bounds.width, h = bounds.height
         switch k {
-        case "edgeTop": return NSPoint(x: p.midX, y: p.maxY - 48)
-        case "edgeBottom": return NSPoint(x: p.midX, y: p.minY + 48)
-        case "edgeLeft": return NSPoint(x: p.minX + 30, y: p.midY - 14)
-        case "edgeRight": return NSPoint(x: p.maxX - 30, y: p.midY - 14)
-        default: break
+        case "topLeft": return NSPoint(x: w * 0.16, y: h * 0.23)
+        case "topRight": return NSPoint(x: w * 0.84, y: h * 0.23)
+        case "bottomLeft": return NSPoint(x: w * 0.16, y: h * 0.78)
+        case "bottomRight": return NSPoint(x: w * 0.84, y: h * 0.78)
+        case "edgeTop": return NSPoint(x: w * 0.5, y: h * 0.22)
+        case "edgeBottom": return NSPoint(x: w * 0.5, y: h * 0.80)
+        case "edgeLeft": return NSPoint(x: w * 0.075, y: h * 0.52)
+        default: return NSPoint(x: w * 0.925, y: h * 0.52)
         }
-        return NSPoint(x: k.hasSuffix("Left") ? p.minX + i : p.maxX - i, y: k.hasPrefix("top") ? p.maxY - i : p.minY + i)
     }
 
-    func sphere(_ c: NSPoint, _ r: CGFloat, sel: Bool) {
+    func node(_ c: NSPoint, _ r: CGFloat, sel: Bool, dots: [Bool]) {
         let rect = NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
-        let oval = NSBezierPath(ovalIn: rect)
+        let o = NSBezierPath(ovalIn: rect)
         NSGraphicsContext.saveGraphicsState()
-        let sh = NSShadow()
-        sh.shadowColor = sel ? NSColor.white.withAlphaComponent(0.55) : NSColor.black
-        sh.shadowOffset = sel ? .zero : NSSize(width: 0, height: -r * 0.28)
-        sh.shadowBlurRadius = sel ? 20 : r * 0.35
-        sh.set()
-        NSColor(white: 0.2, alpha: 1).setFill(); oval.fill()
+        if sel { let s = NSShadow(); s.shadowColor = UI.cream.withAlphaComponent(0.75); s.shadowBlurRadius = 24; s.set() }
+        NSColor(white: sel ? 0.12 : 0.085, alpha: 1).setFill(); o.fill()
         NSGraphicsContext.restoreGraphicsState()
-        let cols: [NSColor] = sel ? [NSColor(white: 1, alpha: 1), NSColor(white: 0.72, alpha: 1), NSColor(white: 0.28, alpha: 1)]
-                                  : [NSColor(white: 0.60, alpha: 1), NSColor(white: 0.20, alpha: 1), NSColor(white: 0.03, alpha: 1)]
-        NSGradient(colors: cols, atLocations: [0, 0.5, 1], colorSpace: .genericGray)?
-            .draw(in: oval, relativeCenterPosition: NSPoint(x: -0.35, y: 0.4))
-        NSColor.white.withAlphaComponent(0.22).setStroke(); oval.lineWidth = 0.8; oval.stroke()
-        NSColor.white.withAlphaComponent(sel ? 0.75 : 0.38).setFill()
-        NSBezierPath(ovalIn: NSRect(x: c.x - r * 0.62, y: c.y + r * 0.28, width: r * 0.62, height: r * 0.32)).fill()
+        (sel ? UI.cream : NSColor.white.withAlphaComponent(0.32)).setStroke(); o.lineWidth = sel ? 2 : 1.2; o.stroke()
+        let gap: CGFloat = 11, total = gap * CGFloat(dots.count - 1)
+        for (i, on) in dots.enumerated() {
+            let d = NSBezierPath(ovalIn: NSRect(x: c.x - total / 2 + CGFloat(i) * gap - 3, y: c.y - 3, width: 6, height: 6))
+            let ink = sel ? UI.cream : NSColor.white
+            if on { ink.setFill(); d.fill() } else { ink.withAlphaComponent(0.55).setStroke(); d.lineWidth = 1; d.stroke() }
+        }
     }
 
     override func draw(_ dirty: NSRect) {
-        let p = pad, depth: CGFloat = 10
-        // slab side wall (extrusion), then the top face
-        let wall = NSBezierPath(roundedRect: p.offsetBy(dx: 0, dy: -depth), xRadius: 30, yRadius: 30)
-        NSGradient(colors: [NSColor(white: 0.10, alpha: 1), NSColor(white: 0.0, alpha: 1)])?.draw(in: wall, angle: -90)
-        NSColor.white.withAlphaComponent(0.10).setStroke(); wall.lineWidth = 1; wall.stroke()
-
-        let path = NSBezierPath(roundedRect: p, xRadius: 30, yRadius: 30)
-        NSGradient(colors: [NSColor(white: 0.20, alpha: 1), NSColor(white: 0.07, alpha: 1), NSColor(white: 0.03, alpha: 1)],
-                   atLocations: [0, 0.5, 1], colorSpace: .genericGray)?.draw(in: path, angle: -90)
-
-        NSGraphicsContext.saveGraphicsState()
-        path.addClip()
-        NSColor.white.withAlphaComponent(0.045).setStroke()
+        let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 26, yRadius: 26)
+        UI.panel.setFill(); p.fill()
+        NSGraphicsContext.saveGraphicsState(); p.addClip()
+        NSColor.white.withAlphaComponent(0.028).setStroke()
         let g = NSBezierPath(); g.lineWidth = 0.5
-        var x = p.minX; while x < p.maxX { g.move(to: NSPoint(x: x, y: p.minY)); g.line(to: NSPoint(x: x, y: p.maxY)); x += 28 }
-        var y = p.minY; while y < p.maxY { g.move(to: NSPoint(x: p.minX, y: y)); g.line(to: NSPoint(x: p.maxX, y: y)); y += 28 }
-        g.stroke()
-        // soft sheen across the top
-        NSGradient(colors: [NSColor.white.withAlphaComponent(0.10), .clear])?
-            .draw(in: NSRect(x: p.minX, y: p.midY, width: p.width, height: p.height / 2), angle: -90)
-        NSGraphicsContext.restoreGraphicsState()
+        var x: CGFloat = 0; while x < bounds.width { g.move(to: NSPoint(x: x, y: 0)); g.line(to: NSPoint(x: x, y: bounds.height)); x += 30 }
+        var y: CGFloat = 0; while y < bounds.height { g.move(to: NSPoint(x: 0, y: y)); g.line(to: NSPoint(x: bounds.width, y: y)); y += 30 }
+        g.stroke(); NSGraphicsContext.restoreGraphicsState()
+        UI.line.setStroke(); p.lineWidth = 1; p.stroke()
 
-        // bevel: dim rim all round, bright rim on the top edge
-        NSColor.white.withAlphaComponent(0.16).setStroke(); path.lineWidth = 1; path.stroke()
-        NSGraphicsContext.saveGraphicsState()
-        NSRect(x: p.minX, y: p.maxY - 36, width: p.width, height: 36).clip()
-        NSColor.white.withAlphaComponent(0.55).setStroke()
-        let hi = NSBezierPath(roundedRect: p.insetBy(dx: 1, dy: 1), xRadius: 29, yRadius: 29); hi.lineWidth = 1.2; hi.stroke()
-        NSGraphicsContext.restoreGraphicsState()
+        // connecting lines
+        NSColor.white.withAlphaComponent(0.20).setStroke()
+        let l = NSBezierPath(); l.lineWidth = 1
+        func seg(_ a: String, _ b: String) { l.move(to: center(a)); l.line(to: center(b)) }
+        seg("topLeft", "bottomLeft"); seg("topRight", "bottomRight"); seg("edgeTop", "edgeBottom"); seg("edgeLeft", "edgeRight")
+        l.stroke()
+        let c = NSPoint(x: bounds.width / 2, y: center("edgeLeft").y)
+        let plus = NSBezierPath(); plus.lineWidth = 1
+        plus.move(to: NSPoint(x: c.x - 6, y: c.y)); plus.line(to: NSPoint(x: c.x + 6, y: c.y))
+        plus.move(to: NSPoint(x: c.x, y: c.y - 6)); plus.line(to: NSPoint(x: c.x, y: c.y + 6))
+        NSColor.white.withAlphaComponent(0.6).setStroke(); plus.stroke()
 
-        // edge zone labels
-        let para = NSMutableParagraphStyle(); para.alignment = .center
-        func edge(_ t: String, _ r: NSRect) {
-            NSAttributedString(string: t, attributes: [.font: Neon.mono(9, .medium), .foregroundColor: NSColor.white.withAlphaComponent(0.45),
-                                                       .kern: 1.5, .paragraphStyle: para]).draw(in: r)
+        // labels
+        func text(_ t: String, at pt: NSPoint, center: Bool = true, size: CGFloat = 12, color: NSColor = UI.text) {
+            let s = NSAttributedString(string: t, attributes: [.font: UI.mono(size, .medium), .foregroundColor: color, .kern: 1.4])
+            s.draw(at: center ? NSPoint(x: pt.x - s.size().width / 2, y: pt.y) : pt)
         }
-        edge("VOL\n▲ ▼", NSRect(x: p.minX + 8, y: p.midY + 10, width: 44, height: 32))
-        edge("BRIGHT\n▲ ▼", NSRect(x: p.maxX - 56, y: p.midY + 10, width: 52, height: 32))
-        edge("KEYBOARD  ◀ ▶", NSRect(x: p.midX - 80, y: p.maxY - 24, width: 160, height: 14))
-        edge("SPACES  ◀ ▶", NSRect(x: p.midX - 80, y: p.minY + 10, width: 160, height: 14))
+        let pill = NSRect(x: bounds.midX - 90, y: bounds.height * 0.045, width: 180, height: 32)
+        let pp = NSBezierPath(roundedRect: pill, xRadius: 12, yRadius: 12)
+        NSColor.white.withAlphaComponent(0.04).setFill(); pp.fill(); UI.line.setStroke(); pp.stroke()
+        if let k = UI.symbol("keyboard", 13) { let t = UI.tinted(k, UI.text); t.draw(at: NSPoint(x: pill.minX + 16, y: pill.midY - t.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1) }
+        text("Keyboard", at: NSPoint(x: pill.minX + 46, y: pill.midY - 8), center: false, size: 13)
+        text("◀  ▶", at: NSPoint(x: pill.maxX - 34, y: pill.midY - 7), size: 9, color: UI.dim)
+        text("VOL", at: NSPoint(x: center("edgeLeft").x + 12, y: center("edgeLeft").y - 62), size: 11, color: UI.dim)
+        text("▲ ▼", at: NSPoint(x: center("edgeLeft").x + 12, y: center("edgeLeft").y - 44), size: 9, color: UI.dim)
+        text("BRIGHT", at: NSPoint(x: center("edgeRight").x - 12, y: center("edgeRight").y - 62), size: 11, color: UI.dim)
+        text("▲ ▼", at: NSPoint(x: center("edgeRight").x - 12, y: center("edgeRight").y - 44), size: 9, color: UI.dim)
+        text("SPACES  ◀ ▶", at: NSPoint(x: bounds.midX, y: bounds.height * 0.90), size: 11, color: UI.dim)
 
-        // edge-tap spheres
-        for k in TrackpadView.edges {
-            let c = center(k), sel = k == selected
-            sphere(c, 13, sel: sel)
-            let on = (config.corners[k]?.maxLevel ?? 0) > 0 || config.corners[k]?.hold != nil
-            let dot = NSBezierPath(ovalIn: NSRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6))
-            let ink = sel ? NSColor.black : NSColor.white
-            if on { ink.withAlphaComponent(0.85).setFill(); dot.fill() } else { ink.withAlphaComponent(0.35).setStroke(); dot.lineWidth = 1; dot.stroke() }
+        for k in PadView.edges {
+            let a = config.corners[k] ?? CornerActions()
+            node(center(k), 12, sel: k == selected, dots: [a.maxLevel > 0 || a.hold != nil])
         }
-
-        // corner spheres: four dots = single / double / triple / hold
-        for k in TrackpadView.corners {
-            let c = center(k), sel = k == selected
-            sphere(c, 26, sel: sel)
-            let acts = config.corners[k] ?? CornerActions()
-            let ink = sel ? NSColor.black : NSColor.white
-            for i in 1...4 {
-                let dot = NSBezierPath(ovalIn: NSRect(x: c.x - 18 + CGFloat(i - 1) * 11, y: c.y - 3, width: 6, height: 6))
-                if (i == 4 ? acts.hold : acts.action(i)) != nil { ink.withAlphaComponent(0.85).setFill(); dot.fill() }
-                else { ink.withAlphaComponent(0.35).setStroke(); dot.lineWidth = 1; dot.stroke() }
-            }
+        for k in PadView.corners {
+            let a = config.corners[k] ?? CornerActions()
+            node(center(k), 29, sel: k == selected, dots: [a.single != nil, a.double != nil, a.triple != nil, a.hold != nil])
         }
     }
 
     override func mouseDown(with e: NSEvent) {
         let pt = convert(e.locationInWindow, from: nil)
-        for k in TrackpadView.edges where hypot(pt.x - center(k).x, pt.y - center(k).y) < 20 { selected = k; onSelect?(k); return }
-        for k in TrackpadView.corners where hypot(pt.x - center(k).x, pt.y - center(k).y) < 36 { selected = k; onSelect?(k); return }
+        for k in PadView.edges where hypot(pt.x - center(k).x, pt.y - center(k).y) < 20 { selected = k; onSelect?(k); return }
+        for k in PadView.corners where hypot(pt.x - center(k).x, pt.y - center(k).y) < 36 { selected = k; onSelect?(k); return }
     }
 }
 
@@ -172,136 +264,162 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         shared?.window.makeKeyAndOrderFront(nil)
     }
 
+    struct Row { let icon: NSImageView; let views: [NSView]; let dd: DropdownView; let box: FieldBox; let folder: NSButton }
+
     let window: NSWindow
-    let pad: TrackpadView
-    let heading: NSTextField
-    let status: NSTextField
-    var popups: [NSPopUpButton] = [], fields: [NSTextField] = [], browses: [NSButton] = []
-    var rowViews: [[NSView]] = []
-    var fingerButtons: [NSButton] = []
+    let pad: PadView
+    let seg = SegmentedView()
+    let subtitle: NSTextField
+    let dot = FView()
+    var rows: [Row] = []
+    var finger: [PillButton] = []
     var selected = "topRight"
+    var loading = false
     let types: [String?] = [nil, "app", "url", "shell"]
-    let tapNames = ["1× TAP  //  SINGLE", "2× TAP  //  DOUBLE", "3× TAP  //  TRIPLE", "HOLD  //  PRESS & HOLD"]
+    let typeItems = [("None", "nosign"), ("App", "square.grid.2x2"), ("URL", "globe"), ("Shell", "terminal")]
+    let rowTitles = [("1× Tap", "Single"), ("2× Tap", "Double"), ("3× Tap", "Triple"), ("Hold", "Press & Hold")]
 
     override init() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 560),
-                          styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 620),
+                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = .black; window.isReleasedWhenClosed = false
+        window.backgroundColor = UI.bg; window.isReleasedWhenClosed = false
         window.center()
-        let root = NSView(frame: window.contentRect(forFrameRect: window.frame))
-        root.wantsLayer = true
-        let glow = CAGradientLayer()
-        glow.frame = root.bounds
-        glow.type = .radial; glow.startPoint = CGPoint(x: 0.1, y: 0.95); glow.endPoint = CGPoint(x: 0.9, y: 0.2)
-        glow.colors = [NSColor.white.withAlphaComponent(0.07).cgColor, NSColor.clear.cgColor]
-        root.layer?.addSublayer(glow)
+        let root = FView(frame: NSRect(x: 0, y: 0, width: 1180, height: 620))
         window.contentView = root
 
-        root.addSubview(neonText("GESSY", size: 34, color: Neon.cyan, weight: .heavy, kern: 8, glow: true, frame: NSRect(x: 36, y: 486, width: 300, height: 44)))
-        root.addSubview(neonText("TRACKPAD GESTURE MATRIX", size: 10, color: Neon.dim, kern: 4, frame: NSRect(x: 38, y: 464, width: 300, height: 14)))
+        // header
+        root.addSubview(UI.label("GESSY", 24, .heavy, kern: 9, frame: NSRect(x: 54, y: 40, width: 190, height: 30)))
+        root.addSubview(UI.rule(NSRect(x: 218, y: 38, width: 1, height: 34)))
+        root.addSubview(UI.label("Trackpad Gesture Matrix", 12.5, .regular, UI.dim, kern: 3, oblique: true, frame: NSRect(x: 240, y: 47, width: 320, height: 18)))
+        dot.frame = NSRect(x: 866, y: 50, width: 9, height: 9); dot.wantsLayer = true
+        dot.layer?.cornerRadius = 4.5; dot.layer?.backgroundColor = UI.green.cgColor
+        root.addSubview(dot)
+        root.addSubview(UI.label("Auto-Sync Active", 12.5, .regular, UI.text, kern: 1.5, frame: NSRect(x: 886, y: 45, width: 190, height: 18)))
+        root.addSubview(UI.rule(NSRect(x: 1082, y: 40, width: 1, height: 28)))
 
-        pad = TrackpadView(frame: NSRect(x: 26, y: 84, width: 450, height: 360))
+        // left: pad
+        pad = PadView(frame: NSRect(x: 44, y: 104, width: 456, height: 410))
         root.addSubview(pad)
-        root.addSubview(neonText("▸ PICK A NODE", size: 10, color: Neon.dim, kern: 2, frame: NSRect(x: 38, y: 60, width: 170, height: 14)))
-        status = neonText("● AUTO-SYNC ACTIVE", size: 10, color: Neon.cyan.withAlphaComponent(0.7), kern: 2, frame: NSRect(x: 500, y: 28, width: 380, height: 14))
-        root.addSubview(status)
+        let scan = NSImageView(frame: NSRect(x: 54, y: 546, width: 24, height: 24))
+        scan.image = UI.symbol("viewfinder", 20, .light).map { UI.tinted($0, UI.dim) }
+        root.addSubview(scan)
+        root.addSubview(UI.label("Pick a Node", 13, .regular, UI.text.withAlphaComponent(0.8), frame: NSRect(x: 90, y: 548, width: 140, height: 18)))
+        for (i, t) in ["3-Finger Tap", "4-Finger Tap"].enumerated() {
+            let b = PillButton(frame: NSRect(x: 252 + CGFloat(i) * 130, y: 537, width: 122, height: 40))
+            b.title = t; finger.append(b); root.addSubview(b)
+        }
 
-        let panel = NSView(frame: NSRect(x: 500, y: 56, width: 390, height: 440))
-        panel.wantsLayer = true
-        panel.layer?.cornerRadius = 16; panel.layer?.borderWidth = 1
-        panel.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        let pg = CAGradientLayer()
-        pg.frame = panel.bounds; pg.cornerRadius = 16
-        pg.colors = [NSColor(white: 0.12, alpha: 1).cgColor, NSColor(white: 0.03, alpha: 1).cgColor]
-        pg.startPoint = CGPoint(x: 0.5, y: 1); pg.endPoint = CGPoint(x: 0.5, y: 0)
-        panel.layer?.addSublayer(pg)
-        let rim = CALayer()   // lit top edge
-        rim.frame = CGRect(x: 14, y: panel.bounds.height - 1, width: panel.bounds.width - 28, height: 1)
-        rim.backgroundColor = NSColor.white.withAlphaComponent(0.45).cgColor
-        panel.layer?.addSublayer(rim)
-        root.addSubview(panel)
-        heading = neonText("", size: 18, color: Neon.magenta, weight: .bold, kern: 3, glow: true, frame: NSRect(x: 20, y: 392, width: 350, height: 28))
-        panel.addSubview(heading)
+        // divider
+        root.addSubview(UI.rule(NSRect(x: 524, y: 108, width: 1, height: 460)))
+
+        // right: heading + segmented
+        root.addSubview(UI.label("PROGRAM", 28, .semibold, UI.text, kern: 10, frame: NSRect(x: 552, y: 100, width: 400, height: 36)))
+        subtitle = UI.label("", 10.5, .regular, UI.dim, kern: 4.2, frame: NSRect(x: 553, y: 144, width: 580, height: 16))
+        root.addSubview(subtitle)
+        root.addSubview(UI.rule(NSRect(x: 552, y: 176, width: 576, height: 1)))
+        seg.frame = NSRect(x: 552, y: 192, width: 576, height: 48)
+        seg.items = [("Top Right", "topRight"), ("Top Left", "topLeft"), ("Bottom Right", "bottomRight"), ("Bottom Left", "bottomLeft")]
+        root.addSubview(seg)
 
         super.init()
         window.delegate = self
         pad.onSelect = { [weak self] k in self?.select(k) }
+        seg.onSelect = { [weak self] k in self?.select(k) }
+        for (i, b) in finger.enumerated() { b.onClick = { [weak self] in self?.select(i == 0 ? "threeFinger" : "fourFinger") } }
 
-        for k in ["threeFinger", "fourFinger"] {
-            let n = k == "threeFinger" ? 0 : 1
-            let fb = neonButton(k == "threeFinger" ? "3-FINGER TAP" : "4-FINGER TAP", color: Neon.cyan,
-                                frame: NSRect(x: 230 + CGFloat(n) * 124, y: 54, width: 116, height: 26), target: self, action: #selector(fingerPicked(_:)))
-            fb.tag = n; root.addSubview(fb); fingerButtons.append(fb)
-        }
+        // gear
+        let gear = NSButton(frame: NSRect(x: 1098, y: 38, width: 36, height: 36))
+        gear.isBordered = false; gear.image = UI.symbol("gearshape", 18, .regular).map { UI.tinted($0, UI.text) }
+        gear.target = self; gear.action = #selector(gearMenu(_:))
+        root.addSubview(gear)
 
+        // action rows
         for i in 0..<4 {
-            let top = 358 - CGFloat(i) * 92
-            var views: [NSView] = []
-            let lab = neonText(tapNames[i], size: 10, color: Neon.cyan, weight: .semibold, kern: 3, frame: NSRect(x: 20, y: top, width: 350, height: 14))
-            panel.addSubview(lab); views.append(lab)
-            let pop = NSPopUpButton(frame: NSRect(x: 20, y: top - 36, width: 115, height: 28), pullsDown: false)
-            pop.addItems(withTitles: ["— NONE", "APP", "URL", "SHELL"])
-            pop.font = Neon.mono(11, .medium); pop.tag = i
-            pop.target = self; pop.action = #selector(typeChanged(_:))
-            panel.addSubview(pop); popups.append(pop); views.append(pop)
-
-            let box = NSView(frame: NSRect(x: 143, y: top - 36, width: 150, height: 28))
-            box.wantsLayer = true; box.layer?.cornerRadius = 6; box.layer?.borderWidth = 1
-            box.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
-            box.layer?.backgroundColor = NSColor.black.cgColor
-            let inner = CALayer()   // recessed look: dark top lip, faint lit bottom
-            inner.frame = CGRect(x: 1, y: box.bounds.height - 3, width: box.bounds.width - 2, height: 2)
-            inner.backgroundColor = NSColor.white.withAlphaComponent(0.0).cgColor
-            box.layer?.shadowColor = NSColor.white.cgColor; box.layer?.shadowOpacity = 0.10
-            box.layer?.shadowOffset = CGSize(width: 0, height: -1); box.layer?.shadowRadius = 0
-            let f = NSTextField(frame: NSRect(x: 8, y: 5, width: 134, height: 18))
-            f.isBordered = false; f.drawsBackground = false; f.focusRingType = .none
-            f.font = Neon.mono(12); f.textColor = .white; f.tag = i; f.delegate = self
-            box.addSubview(f); panel.addSubview(box); fields.append(f); views.append(box)
-
-            let br = neonButton("BROWSE", color: Neon.cyan, frame: NSRect(x: 301, y: top - 36, width: 69, height: 28), target: self, action: #selector(browse(_:)))
-            br.tag = i; panel.addSubview(br); browses.append(br)
-            rowViews.append(views)
+            let y = 268 + CGFloat(i) * 70
+            let ibox = FView(frame: NSRect(x: 552, y: y + 4, width: 40, height: 40)); ibox.wantsLayer = true
+            ibox.layer?.cornerRadius = 11; ibox.layer?.borderWidth = 1; ibox.layer?.borderColor = UI.line.cgColor
+            ibox.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.04).cgColor
+            let iv = NSImageView(frame: NSRect(x: 8, y: 8, width: 24, height: 24))
+            let name = i == 3 ? "hand.point.up.left.fill" : "hand.tap"
+            iv.image = (UI.symbol(name, 18) ?? UI.symbol("hand.point.up", 18)).map { UI.tinted($0, UI.text) }
+            ibox.addSubview(iv)
+            let t1 = UI.label(rowTitles[i].0, 15, .semibold, UI.text, frame: NSRect(x: 608, y: y + 6, width: 100, height: 20))
+            let t2 = UI.label(rowTitles[i].1, 11, .regular, UI.dim, kern: 0.5, frame: NSRect(x: 608, y: y + 28, width: 102, height: 16))
+            let div = UI.rule(NSRect(x: 712, y: y + 4, width: 1, height: 40))
+            let dd = DropdownView(frame: NSRect(x: 728, y: y + 2, width: 124, height: 44)); dd.items = typeItems
+            let box = FieldBox(frame: NSRect(x: 864, y: y + 2, width: 214, height: 44))
+            box.field.tag = i; box.field.delegate = self
+            let folder = NSButton(frame: NSRect(x: 1086, y: y + 2, width: 42, height: 44))
+            folder.isBordered = false; folder.wantsLayer = true; folder.layer?.cornerRadius = 10
+            folder.layer?.borderWidth = 1; folder.layer?.borderColor = UI.line.cgColor
+            folder.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.04).cgColor
+            folder.image = UI.symbol("folder", 16).map { UI.tinted($0, UI.text) }; folder.tag = i
+            folder.target = self; folder.action = #selector(browse(_:))
+            let hair = UI.rule(NSRect(x: 552, y: y + 58, width: 576, height: 1)); hair.alphaValue = 0.7
+            let all: [NSView] = [ibox, t1, t2, div, dd, box, folder] + (i < 3 ? [hair] : [])
+            all.forEach { root.addSubview($0) }
+            dd.onChange = { [weak self] idx in self?.typeChanged(i, idx) }
+            rows.append(Row(icon: iv, views: all, dd: dd, box: box, folder: folder))
         }
-        panel.addSubview(neonText("app name  ·  link  ·  terminal command", size: 9, color: Neon.dim.withAlphaComponent(0.3), kern: 1, frame: NSRect(x: 20, y: 14, width: 350, height: 12)))
-        select("topRight")
+        root.addSubview(UI.rule(NSRect(x: 552, y: 556, width: 576, height: 1)))
+        root.addSubview(UI.label(">_   app name   ·   link   ·   terminal command", 11.5, .regular, UI.dim, kern: 1, frame: NSRect(x: 556, y: 572, width: 500, height: 16)))
+
+        select(ProcessInfo.processInfo.environment["GESSY_SELECT"] ?? "topRight")
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)   // don't start with a text field focused
+        window.makeFirstResponder(nil)
     }
 
+    @objc func gearMenu(_ b: NSButton) {
+        let m = NSMenu()
+        m.addItem(withTitle: "Open Config File", action: #selector(openConfig), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Reload Config", action: #selector(reloadConfig), keyEquivalent: "").target = self
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
+    }
+    @objc func openConfig() { NSWorkspace.shared.open(Config.url) }
+    @objc func reloadConfig() { config = Config.load(); select(selected) }
+
     func select(_ k: String) {
+        loading = true
         selected = k; pad.selected = k
-        heading.attributedStringValue = NSAttributedString(string: (TrackpadView.names[k] ?? k) + "  //  PROGRAM", attributes: [
-            .font: Neon.mono(18, .bold), .foregroundColor: Neon.magenta, .kern: 3])
+        seg.selectedKey = PadView.corners.contains(k) ? k : nil
+        for (i, b) in finger.enumerated() { b.selected = (i == 0 ? "threeFinger" : "fourFinger") == k }
+        let name = (PadView.names[k] ?? k).uppercased()
+        let sub = PadView.corners.contains(k) ? "ASSIGN ACTIONS TO A TRACKPAD GESTURE" : "\(name)  ·  ASSIGN ACTIONS"
+        subtitle.attributedStringValue = NSAttributedString(string: sub, attributes: [.font: UI.mono(10.5), .foregroundColor: UI.dim, .kern: 4.2])
         let acts = config.corners[k] ?? CornerActions()
-        for fb in fingerButtons {
-            let on = (fb.tag == 0 ? "threeFinger" : "fourFinger") == k
-            fb.layer?.borderColor = (on ? Neon.magenta : Neon.cyan).withAlphaComponent(on ? 1 : 0.45).cgColor
-        }
         let isFinger = k.hasSuffix("Finger")
         for i in 0..<4 {
             let a = i == 3 ? acts.hold : acts.action(i + 1)
-            popups[i].selectItem(at: types.firstIndex(where: { $0 == a?.type }) ?? 0)
-            fields[i].stringValue = a?.value ?? ""
+            rows[i].dd.selected = types.firstIndex(where: { $0 == a?.type }) ?? 0
+            rows[i].box.field.stringValue = a?.value ?? ""
             refresh(i)
-            if i == 3 { rowViews[3].forEach { $0.isHidden = isFinger } }  // hold makes no sense for finger taps
+            if i == 3 { rows[3].views.forEach { $0.isHidden = isFinger } }
         }
+        if isFinger == false { refresh(3) }
+        loading = false
     }
-
-    @objc func fingerPicked(_ b: NSButton) { select(b.tag == 0 ? "threeFinger" : "fourFinger") }
 
     func refresh(_ i: Int) {
-        let t = types[popups[i].indexOfSelectedItem]
-        fields[i].isEnabled = t != nil
-        browses[i].isHidden = t != "app" || (i == 3 && selected.hasSuffix("Finger"))
-        let hint = ["app": "Safari", "url": "https://…", "shell": "say hello"][t ?? ""] ?? ""
-        fields[i].placeholderAttributedString = NSAttributedString(string: hint, attributes: [.font: Neon.mono(12), .foregroundColor: NSColor(white: 1, alpha: 0.25)])
-        fields[i].superview?.alphaValue = t == nil ? 0.4 : 1
+        let t = types[rows[i].dd.selected]
+        let r = rows[i]
+        r.box.field.isEnabled = t != nil
+        r.box.field.placeholderAttributedString = NSAttributedString(
+            string: t == nil ? "No action assigned" : ["app": "App name", "url": "https://…", "shell": "command"][t!] ?? "",
+            attributes: [.font: UI.mono(13), .foregroundColor: UI.dim])
+        r.folder.isHidden = t != "app" || (i == 3 && selected.hasSuffix("Finger"))
+        let v = r.box.field.stringValue
+        switch t {
+        case "app": r.box.icon.image = UI.appIcon(v) ?? UI.symbol("app.dashed", 16).map { UI.tinted($0, UI.dim) }
+        case "url": r.box.icon.image = UI.symbol("globe", 15).map { UI.tinted($0, UI.text) }
+        case "shell": r.box.icon.image = UI.symbol("terminal", 15).map { UI.tinted($0, UI.text) }
+        default: r.box.icon.image = nil
+        }
+        r.box.alphaValue = t == nil ? 0.6 : 1
     }
 
-    @objc func typeChanged(_ s: NSPopUpButton) { refresh(s.tag); commit() }
+    func typeChanged(_ i: Int, _ idx: Int) { refresh(i); commit() }
 
     @objc func browse(_ s: NSButton) {
         let op = NSOpenPanel()
@@ -309,26 +427,31 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         op.allowedContentTypes = [.application]; op.allowsMultipleSelection = false
         op.beginSheetModal(for: window) { [weak self] r in
             guard r == .OK, let u = op.url, let self = self else { return }
-            self.fields[s.tag].stringValue = u.deletingPathExtension().lastPathComponent
-            self.commit()
+            self.rows[s.tag].box.field.stringValue = u.deletingPathExtension().lastPathComponent
+            self.refresh(s.tag); self.commit()
         }
     }
 
-    func controlTextDidChange(_ n: Notification) { commit() }
+    func controlTextDidChange(_ n: Notification) {
+        if let f = n.object as? NSTextField { refresh(f.tag) }
+        commit()
+    }
 
     func commit() {
+        if loading { return }
         var acts = CornerActions()
         for i in 0..<4 {
-            guard let t = types[popups[i].indexOfSelectedItem] else { continue }
-            let v = fields[i].stringValue.trimmingCharacters(in: .whitespaces)
+            guard let t = types[rows[i].dd.selected] else { continue }
+            let v = rows[i].box.field.stringValue.trimmingCharacters(in: .whitespaces)
             if v.isEmpty { continue }
             let a = CornerAction(type: t, value: v)
-            if i == 0 { acts.single = a } else if i == 1 { acts.double = a } else if i == 2 { acts.triple = a } else { acts.hold = a }
+            switch i { case 0: acts.single = a; case 1: acts.double = a; case 2: acts.triple = a; default: acts.hold = a }
         }
         config.corners[selected] = acts
         config.save()
         pad.needsDisplay = true
-        status.attributedStringValue = NSAttributedString(string: "● SAVED", attributes: [.font: Neon.mono(10), .foregroundColor: Neon.cyan, .kern: 2])
+        dot.layer?.backgroundColor = UI.cream.cgColor
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.dot.layer?.backgroundColor = UI.green.cgColor }
     }
 
     func windowWillClose(_ n: Notification) {

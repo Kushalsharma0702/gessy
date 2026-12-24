@@ -82,8 +82,8 @@ struct Config: Codable {
     }
     enum K: String, CodingKey { case edgeWidth, cornerSize, doubleTapInterval, volumeGain, brightnessGain, keyboardStep, keyboardGain, holdTime, bottomSwipe, typingGuard, maxTouchSize, suppressCornerClicks, corners }
 
-    static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/gessy/config.json")
+    static let url: URL = ProcessInfo.processInfo.environment["GESSY_CONFIG"].map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/gessy/config.json")
 
     static func load() -> Config {
         if let data = try? Data(contentsOf: url),
@@ -538,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = m
         if startMultitouch() == 0 { NSLog("gessy: no multitouch devices found") }
         refreshTrust()
+        if CommandLine.arguments.contains("--settings") { SettingsController.show() }
         if !AXIsProcessTrusted() {   // poll quietly until the permission is granted, then finish setup — no restart needed
             trustTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
                 self?.refreshTrust(); if AXIsProcessTrusted() { t.invalidate() }

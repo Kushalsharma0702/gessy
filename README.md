@@ -2,7 +2,7 @@
 <p align="center"><b>Turn the edges and corners of your laptop trackpad into controls.</b><br>
 Swipe up the left edge for volume. Double-tap a corner to open an app. Tiny, private, no cloud.</p>
 
-<p align="center"><img src="docs/settings-macos.png" alt="Gessy settings window" width="780"></p>
+<p align="center"><img src="docs/settings-macos.png" alt="Gessy settings window: a trackpad diagram on the left, the actions for the selected corner on the right" width="860"></p>
 
 Your trackpad is a big flat surface and most of it does nothing useful. Gessy gives the **edges** and **corners** jobs:
 slide a finger along an edge to change volume or brightness, tap a corner to launch something, hold the middle of an edge to
@@ -13,6 +13,16 @@ run a command. Everything is configured in a small settings window, and it stays
 | Status | Tested on macOS 26 (Apple silicon) | Tested on one ASUS Vivobook, Windows 11 |
 | Needs | macOS 12+, Xcode Command Line Tools | A **Precision Touchpad** (most laptops since ~2016), .NET 8 (installed for you) |
 | Settings | Menu-bar icon → **Settings…** | Tray icon → **Settings…** (or double-click it) |
+
+## Screenshots
+
+Pick a node on the trackpad drawing, then choose what each tap count does. Changes save instantly.
+
+| A corner (1×, 2×, 3× tap and hold) | An edge middle | Finger taps |
+|---|---|---|
+| <img src="docs/settings-corner-macos.png" alt="Bottom-left corner with a double-tap Terminal action and a triple-tap shell command"> | <img src="docs/settings-edge-macos.png" alt="Left edge selected with a Music action"> | <img src="docs/settings-fingers-macos.png" alt="3-finger tap opening Mail"> |
+
+<sub>Screenshots are from macOS. The Windows build uses the same layout.</sub>
 
 ## What it does
 

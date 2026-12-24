@@ -1,8 +1,290 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
 
 namespace Gessy;
 
-/// Black, 3D settings window: pick a corner / edge / finger-tap node, assign 1x/2x/3x/hold actions.
+// ---------- design tokens + drawing helpers ----------
+static class Ui
+{
+    public static readonly Color Bg = Color.FromArgb(10, 10, 11), Panel = Color.FromArgb(16, 16, 17), Cream = Color.FromArgb(235, 221, 204),
+        Text = Color.FromArgb(236, 236, 236), Dim = Color.FromArgb(107, 107, 108), Line = Color.FromArgb(38, 38, 39), Green = Color.FromArgb(51, 214, 74);
+    public static Font Mono(float pt, FontStyle st = FontStyle.Regular) => new("Consolas", pt, st);
+    public static Font Sans(float pt, FontStyle st = FontStyle.Regular) => new("Segoe UI", pt, st);
+    public static Font Glyph(float pt) => new("Segoe MDL2 Assets", pt);
+
+    public static GraphicsPath Round(RectangleF r, float rad)
+    {
+        var p = new GraphicsPath(); float d = rad * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure(); return p;
+    }
+    public static void Smooth(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; }
+
+    /// Text with manual letter-spacing (GDI+ has no kerning control).
+    public static float Tracked(Graphics g, string t, Font f, Color c, float x, float y, float spacing)
+    {
+        using var br = new SolidBrush(c);
+        foreach (var ch in t)
+        {
+            g.DrawString(ch.ToString(), f, br, x, y, StringFormat.GenericTypographic);
+            x += g.MeasureString(ch.ToString(), f, 1000, StringFormat.GenericTypographic).Width + spacing;
+            if (ch == ' ') x += 2;
+        }
+        return x;
+    }
+    public static float TrackedWidth(Graphics g, string t, Font f, float spacing)
+    {
+        float w = 0; foreach (var ch in t) w += g.MeasureString(ch.ToString(), f, 1000, StringFormat.GenericTypographic).Width + spacing + (ch == ' ' ? 2 : 0);
+        return w;
+    }
+    public static void DrawGlyph(Graphics g, string glyph, float pt, Color c, RectangleF box)
+    {
+        using var f = Glyph(pt); using var br = new SolidBrush(c);
+        var sz = g.MeasureString(glyph, f, 1000, StringFormat.GenericTypographic);
+        g.DrawString(glyph, f, br, box.X + (box.Width - sz.Width) / 2, box.Y + (box.Height - sz.Height) / 2, StringFormat.GenericTypographic);
+    }
+}
+
+abstract class Flat : Control
+{
+    protected Flat() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); BackColor = Ui.Bg; }
+}
+
+sealed class TrackedLabel : Flat
+{
+    public string Caption = ""; public Font Fnt = Ui.Mono(10); public Color Color = Ui.Text; public float Spacing; public bool Italic;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Ui.Smooth(e.Graphics);
+        var f = Italic ? new Font(Fnt, Fnt.Style | FontStyle.Italic) : Fnt;
+        Ui.Tracked(e.Graphics, Caption, f, Color, 0, 0, Spacing);
+        if (Italic) f.Dispose();
+    }
+}
+
+sealed class Rule : Flat { protected override void OnPaint(PaintEventArgs e) { using var b = new SolidBrush(Ui.Line); e.Graphics.FillRectangle(b, ClientRectangle); } }
+
+sealed class Header : Flat
+{
+    public Color Dot = Ui.Green;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Ui.Smooth(g);
+        using var title = Ui.Mono(19, FontStyle.Bold);
+        Ui.Tracked(g, "GESSY", title, Ui.Text, 54, 36, 11);
+        using var div = new Pen(Ui.Line); g.DrawLine(div, 218, 38, 218, 72);
+        using var sub = new Font("Consolas", 10.5f, FontStyle.Italic);
+        Ui.Tracked(g, "Trackpad Gesture Matrix", sub, Ui.Dim, 240, 46, 2.6f);
+        using var dot = new SolidBrush(Dot); g.FillEllipse(dot, 866, 50, 9, 9);
+        using var st = Ui.Mono(10.5f);
+        Ui.Tracked(g, "Auto-Sync Active", st, Ui.Text, 886, 45, 1.2f);
+        g.DrawLine(div, 1082, 40, 1082, 68);
+    }
+}
+
+// ---------- controls ----------
+sealed class IconButton : Flat
+{
+    public string Glyph = ""; public bool Boxed = true; public float Pt = 12;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Ui.Smooth(g);
+        if (Boxed)
+        {
+            using var p = Ui.Round(new RectangleF(.5f, .5f, Width - 1, Height - 1), 10);
+            using var fill = new SolidBrush(Color.FromArgb(14, 255, 255, 255)); g.FillPath(fill, p);
+            using var pen = new Pen(Ui.Line); g.DrawPath(pen, p);
+        }
+        Ui.DrawGlyph(g, Glyph, Pt, Ui.Text, new RectangleF(0, 0, Width, Height));
+    }
+    protected override void OnMouseEnter(EventArgs e) { Cursor = Cursors.Hand; base.OnMouseEnter(e); }
+}
+
+sealed class Pill : Flat
+{
+    public string Caption = ""; bool sel; public bool Selected { get => sel; set { sel = value; Invalidate(); } }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Ui.Smooth(g);
+        using var p = Ui.Round(new RectangleF(.5f, .5f, Width - 1, Height - 1), 13);
+        using var fill = new SolidBrush(sel ? Ui.Cream : Color.FromArgb(16, 255, 255, 255)); g.FillPath(fill, p);
+        if (!sel) { using var pen = new Pen(Ui.Line); g.DrawPath(pen, p); }
+        using var f = Ui.Sans(10.5f, FontStyle.Bold); using var br = new SolidBrush(sel ? Color.FromArgb(20, 20, 20) : Ui.Text);
+        g.DrawString(Caption, f, br, new RectangleF(0, 0, Width, Height), new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+    }
+    protected override void OnMouseEnter(EventArgs e) { Cursor = Cursors.Hand; base.OnMouseEnter(e); }
+}
+
+sealed class Segmented : Flat
+{
+    public (string title, string key)[] Items = Array.Empty<(string, string)>();
+    string? key; public string? SelectedKey { get => key; set { key = value; Invalidate(); } }
+    public event Action<string>? Picked;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Ui.Smooth(g);
+        using var p = Ui.Round(new RectangleF(.5f, .5f, Width - 1, Height - 1), 14);
+        using var fill = new SolidBrush(Color.FromArgb(9, 255, 255, 255)); g.FillPath(fill, p);
+        using var pen = new Pen(Ui.Line); g.DrawPath(pen, p);
+        float w = Width / (float)Items.Length;
+        using var f = Ui.Sans(11f, FontStyle.Bold);
+        for (int i = 0; i < Items.Length; i++)
+        {
+            var cell = new RectangleF(i * w, 0, w, Height); bool sel = Items[i].key == key;
+            if (sel) { using var sp = Ui.Round(new RectangleF(cell.X + 4, 4, cell.Width - 8, Height - 8), 11); using var cb = new SolidBrush(Ui.Cream); g.FillPath(cb, sp); }
+            else if (i > 0 && Items[i - 1].key != key) g.DrawLine(pen, cell.X, 12, cell.X, Height - 12);
+            using var br = new SolidBrush(sel ? Color.FromArgb(20, 20, 20) : Ui.Text);
+            g.DrawString(Items[i].title, f, br, cell, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+        }
+    }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        int i = Math.Clamp((int)(e.X / (Width / (float)Items.Length)), 0, Items.Length - 1);
+        key = Items[i].key; Invalidate(); Picked?.Invoke(key);
+    }
+    protected override void OnMouseEnter(EventArgs e) { Cursor = Cursors.Hand; base.OnMouseEnter(e); }
+}
+
+sealed class DarkColors : ProfessionalColorTable
+{
+    public override Color ToolStripDropDownBackground => Color.FromArgb(22, 22, 23);
+    public override Color ImageMarginGradientBegin => Color.FromArgb(22, 22, 23);
+    public override Color ImageMarginGradientMiddle => Color.FromArgb(22, 22, 23);
+    public override Color ImageMarginGradientEnd => Color.FromArgb(22, 22, 23);
+    public override Color MenuBorder => Color.FromArgb(60, 60, 62);
+    public override Color MenuItemBorder => Color.FromArgb(70, 70, 72);
+    public override Color MenuItemSelected => Color.FromArgb(48, 48, 50);
+    public override Color MenuItemSelectedGradientBegin => Color.FromArgb(48, 48, 50);
+    public override Color MenuItemSelectedGradientEnd => Color.FromArgb(48, 48, 50);
+}
+
+sealed class Dropdown : Flat
+{
+    public (string title, string glyph)[] Items = Array.Empty<(string, string)>();
+    int sel; public int Selected { get => sel; set { sel = value; Invalidate(); } }
+    public event Action<int>? Changed;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Ui.Smooth(g);
+        using var p = Ui.Round(new RectangleF(.5f, .5f, Width - 1, Height - 1), 10);
+        using var fill = new SolidBrush(Color.FromArgb(10, 255, 255, 255)); g.FillPath(fill, p);
+        using var pen = new Pen(Ui.Line); g.DrawPath(pen, p);
+        if (sel >= Items.Length) return;
+        Ui.DrawGlyph(g, Items[sel].glyph, 11, Ui.Text, new RectangleF(8, 0, 24, Height));
+        using var f = Ui.Mono(11, FontStyle.Bold); using var br = new SolidBrush(Ui.Text);
+        g.DrawString(Items[sel].title, f, br, 38, (Height - f.Height) / 2f);
+        Ui.DrawGlyph(g, "\uE70D", 7, Ui.Dim, new RectangleF(Width - 28, 0, 20, Height));
+    }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        var m = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), ForeColor = Ui.Text, Font = Ui.Mono(11), ShowImageMargin = false };
+        for (int i = 0; i < Items.Length; i++) { int idx = i; var it = new ToolStripMenuItem(Items[i].title) { Checked = i == sel }; it.Click += (_, _) => { Selected = idx; Changed?.Invoke(idx); }; m.Items.Add(it); }
+        m.Show(this, new Point(0, Height + 4));
+    }
+    protected override void OnMouseEnter(EventArgs e) { Cursor = Cursors.Hand; base.OnMouseEnter(e); }
+}
+
+sealed class FieldBox : Flat
+{
+    public readonly TextBox Box = new() { BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(14, 14, 15), ForeColor = Ui.Text, Font = Ui.Mono(11) };
+    public string Glyph = ""; public Image? Icon;
+    public FieldBox() { Controls.Add(Box); }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Box.SetBounds(40, (Height - Box.Height) / 2, Width - 50, Box.Height); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Ui.Smooth(g);
+        using var p = Ui.Round(new RectangleF(.5f, .5f, Width - 1, Height - 1), 10);
+        using var fill = new SolidBrush(Color.FromArgb(14, 14, 15)); g.FillPath(fill, p);
+        using var pen = new Pen(Ui.Line); g.DrawPath(pen, p);
+        if (Icon != null) g.DrawImage(Icon, 11, (Height - 20) / 2, 20, 20);
+        else if (Glyph.Length > 0) Ui.DrawGlyph(g, Glyph, 11, Ui.Text, new RectangleF(8, 0, 26, Height));
+        if (!Box.Enabled || Box.Text.Length == 0)
+        {
+            using var f = Ui.Mono(11); using var br = new SolidBrush(Ui.Dim);
+            g.DrawString(Box.Enabled ? Placeholder : "No action assigned", f, br, 40, (Height - f.Height) / 2f);
+        }
+    }
+    public string Placeholder = "";
+}
+
+// ---------- trackpad schematic ----------
+sealed class PadView : Flat
+{
+    public static readonly string[] Corners = { "topLeft", "topRight", "bottomLeft", "bottomRight" };
+    public static readonly string[] Edges = { "edgeTop", "edgeBottom", "edgeLeft", "edgeRight" };
+    string selected = "topRight"; public string Selected { get => selected; set { selected = value; Invalidate(); } }
+    public event Action<string>? Picked;
+
+    PointF C(string k)
+    {
+        float w = Width, h = Height;
+        return k switch
+        {
+            "topLeft" => new(w * .16f, h * .23f), "topRight" => new(w * .84f, h * .23f), "bottomLeft" => new(w * .16f, h * .78f), "bottomRight" => new(w * .84f, h * .78f),
+            "edgeTop" => new(w * .5f, h * .22f), "edgeBottom" => new(w * .5f, h * .80f), "edgeLeft" => new(w * .075f, h * .52f), _ => new(w * .925f, h * .52f),
+        };
+    }
+
+    void Node(Graphics g, PointF c, float r, bool sel, bool[] dots)
+    {
+        var rect = new RectangleF(c.X - r, c.Y - r, 2 * r, 2 * r);
+        if (sel) for (int i = 6; i >= 1; i--) { using var gl = new Pen(Color.FromArgb(10 + (6 - i) * 4, Ui.Cream), i * 3); g.DrawEllipse(gl, rect); }
+        using (var fill = new SolidBrush(sel ? Color.FromArgb(30, 29, 27) : Color.FromArgb(22, 22, 23))) g.FillEllipse(fill, rect);
+        using (var pen = new Pen(sel ? Ui.Cream : Color.FromArgb(82, 255, 255, 255), sel ? 2f : 1.2f)) g.DrawEllipse(pen, rect);
+        float gap = 11, total = gap * (dots.Length - 1);
+        for (int i = 0; i < dots.Length; i++)
+        {
+            var d = new RectangleF(c.X - total / 2 + i * gap - 3, c.Y - 3, 6, 6); var ink = sel ? Ui.Cream : Color.White;
+            if (dots[i]) { using var b = new SolidBrush(ink); g.FillEllipse(b, d); } else { using var pn = new Pen(Color.FromArgb(140, ink)); g.DrawEllipse(pn, d); }
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Ui.Smooth(g);
+        using var p = Ui.Round(new RectangleF(.5f, .5f, Width - 1, Height - 1), 26);
+        using (var fill = new SolidBrush(Ui.Panel)) g.FillPath(fill, p);
+        var clip = g.Clip; g.SetClip(p, CombineMode.Intersect);
+        using (var grid = new Pen(Color.FromArgb(9, 255, 255, 255)))
+        { for (int x = 0; x < Width; x += 30) g.DrawLine(grid, x, 0, x, Height); for (int y = 0; y < Height; y += 30) g.DrawLine(grid, 0, y, Width, y); }
+        g.Clip = clip;
+        using (var pen = new Pen(Ui.Line)) g.DrawPath(pen, p);
+
+        using (var ln = new Pen(Color.FromArgb(50, 255, 255, 255)))
+        {
+            void Seg(string a, string b) => g.DrawLine(ln, C(a), C(b));
+            Seg("topLeft", "bottomLeft"); Seg("topRight", "bottomRight"); Seg("edgeTop", "edgeBottom"); Seg("edgeLeft", "edgeRight");
+        }
+        var mid = new PointF(Width / 2f, C("edgeLeft").Y);
+        using (var pl = new Pen(Color.FromArgb(150, 255, 255, 255))) { g.DrawLine(pl, mid.X - 6, mid.Y, mid.X + 6, mid.Y); g.DrawLine(pl, mid.X, mid.Y - 6, mid.X, mid.Y + 6); }
+
+        // labels
+        var pill = new RectangleF(Width / 2f - 90, Height * .045f, 180, 32);
+        using (var pp = Ui.Round(pill, 12)) { using var pf = new SolidBrush(Color.FromArgb(10, 255, 255, 255)); g.FillPath(pf, pp); using var pe = new Pen(Ui.Line); g.DrawPath(pe, pp); }
+        Ui.DrawGlyph(g, "\uE765", 11, Ui.Text, new RectangleF(pill.X + 10, pill.Y, 28, pill.Height));
+        using var f = Ui.Mono(10.5f, FontStyle.Bold); using var small = Ui.Mono(8); using var dim = new SolidBrush(Ui.Dim); using var txt = new SolidBrush(Ui.Text);
+        g.DrawString(Engine.TopMode == "keyboard" ? "Keyboard" : "Tracks", f, txt, pill.X + 44, pill.Y + 7);
+        g.DrawString("\u25C0  \u25B6", small, dim, pill.Right - 46, pill.Y + 10);
+        var ctr = new StringFormat { Alignment = StringAlignment.Center };
+        g.DrawString("VOL", f, dim, C("edgeLeft").X + 12, C("edgeLeft").Y - 62, ctr); g.DrawString("\u25B2 \u25BC", small, dim, C("edgeLeft").X + 12, C("edgeLeft").Y - 44, ctr);
+        g.DrawString("BRIGHT", f, dim, C("edgeRight").X - 12, C("edgeRight").Y - 62, ctr); g.DrawString("\u25B2 \u25BC", small, dim, C("edgeRight").X - 12, C("edgeRight").Y - 44, ctr);
+        g.DrawString("DESKTOPS  \u25C0 \u25B6", f, dim, Width / 2f, Height * .90f, ctr);
+
+        foreach (var k in Edges) { Config.Current.Corners.TryGetValue(k, out var a); Node(g, C(k), 12, k == selected, new[] { (a?.MaxLevel ?? 0) > 0 || a?.Hold != null }); }
+        foreach (var k in Corners) { Config.Current.Corners.TryGetValue(k, out var a); Node(g, C(k), 29, k == selected, new[] { a?.Single != null, a?.Double != null, a?.Triple != null, a?.Hold != null }); }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        static double D(Point a, PointF b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+        foreach (var k in Edges) if (D(e.Location, C(k)) < 20) { selected = k; Invalidate(); Picked?.Invoke(k); return; }
+        foreach (var k in Corners) if (D(e.Location, C(k)) < 36) { selected = k; Invalidate(); Picked?.Invoke(k); return; }
+    }
+}
+
+// ---------- settings window ----------
 sealed class SettingsForm : Form
 {
     static SettingsForm? instance;
@@ -12,114 +294,111 @@ sealed class SettingsForm : Form
         instance.Show(); instance.Activate(); instance.WindowState = FormWindowState.Normal;
     }
 
-    static readonly string[] Corners = { "topLeft", "topRight", "bottomLeft", "bottomRight" };
-    static readonly string[] Edges = { "edgeTop", "edgeBottom", "edgeLeft", "edgeRight" };
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); DwmSetWindowAttribute(Handle, 19, ref on, 4); }
+
     static readonly Dictionary<string, string> Names = new()
     {
         ["topLeft"] = "TOP LEFT", ["topRight"] = "TOP RIGHT", ["bottomLeft"] = "BOTTOM LEFT", ["bottomRight"] = "BOTTOM RIGHT",
         ["edgeTop"] = "TOP EDGE", ["edgeBottom"] = "BOTTOM EDGE", ["edgeLeft"] = "LEFT EDGE", ["edgeRight"] = "RIGHT EDGE",
         ["threeFinger"] = "3-FINGER TAP", ["fourFinger"] = "4-FINGER TAP",
     };
-    static readonly string[] RowNames = { "1x TAP  //  SINGLE", "2x TAP  //  DOUBLE", "3x TAP  //  TRIPLE", "HOLD  //  PRESS & HOLD" };
     static readonly string?[] Types = { null, "app", "url", "shell" };
+    static readonly (string, string)[] TypeItems = { ("None", "\uE711"), ("App", "\uE71D"), ("URL", "\uE774"), ("Shell", "\uE756") };
+    static readonly (string, string)[] RowTitles = { ("1x Tap", "Single"), ("2x Tap", "Double"), ("3x Tap", "Triple"), ("Hold", "Press & Hold") };
 
-    string selected = "topRight";
-    readonly Pad pad;
-    readonly Label heading = new();
-    readonly ComboBox[] combos = new ComboBox[4];
-    readonly TextBox[] boxes = new TextBox[4];
-    readonly Button[] browses = new Button[4];
-    readonly Control[][] rowControls = new Control[4][];
-    readonly Button[] fingerBtns = new Button[2];
-    bool loading;
+    sealed class Row { public Control[] All = Array.Empty<Control>(); public Dropdown Dd = null!; public FieldBox Box = null!; public IconButton Folder = null!; }
+
+    string selected = "topRight"; bool loading;
+    readonly PadView pad = new(); readonly Segmented seg = new(); readonly TrackedLabel subtitle = new(); readonly Header header = new();
+    readonly Pill[] fingers = { new(), new() }; readonly Row[] rows = new Row[4];
 
     SettingsForm()
     {
-        Text = "Gessy"; ClientSize = new Size(920, 560); BackColor = Color.Black; ForeColor = Color.White;
-        StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
-        Font = new Font("Consolas", 10f); DoubleBuffered = true;
+        Text = "Gessy"; ClientSize = new Size(1180, 620); BackColor = Ui.Bg; ForeColor = Ui.Text;
+        StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; DoubleBuffered = true;
 
-        Controls.Add(new Label { Text = "GESSY", Font = new Font("Consolas", 30f, FontStyle.Bold), AutoSize = true, Location = new Point(34, 20), ForeColor = Color.White });
-        Controls.Add(new Label { Text = "TRACKPAD GESTURE MATRIX", AutoSize = true, Location = new Point(40, 78), ForeColor = Color.FromArgb(120, 120, 120) });
+        header.SetBounds(0, 0, 1180, 100); Controls.Add(header);
+        var gear = new IconButton { Glyph = "\uE713", Boxed = false, Pt = 14, Bounds = new Rectangle(1098, 38, 36, 36) };
+        gear.Click += (_, _) =>
+        {
+            var m = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), ForeColor = Ui.Text, Font = Ui.Mono(11), ShowImageMargin = false };
+            m.Items.Add("Open config file", null, (_, _) => { Config.Current.Save(); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Config.FilePath) { UseShellExecute = true }); });
+            m.Items.Add("Reload config", null, (_, _) => { Config.Reload(); Select(selected); });
+            m.Show(gear, new Point(0, gear.Height + 4));
+        };
+        Controls.Add(gear);
 
-        pad = new Pad(this) { Location = new Point(26, 112), Size = new Size(450, 360) };
-        Controls.Add(pad);
-        Controls.Add(new Label { Text = "> PICK A NODE", AutoSize = true, Location = new Point(38, 500), ForeColor = Color.FromArgb(120, 120, 120) });
+        pad.SetBounds(44, 104, 456, 410); Controls.Add(pad);
+        Controls.Add(new TrackedLabel { Caption = "Pick a Node", Fnt = Ui.Mono(10.5f), Color = Color.FromArgb(200, 200, 200), Bounds = new Rectangle(92, 548, 150, 20) });
         for (int i = 0; i < 2; i++)
         {
-            int n = i;
-            var b = Flat(i == 0 ? "3-FINGER TAP" : "4-FINGER TAP", new Rectangle(230 + i * 124, 492, 116, 28));
-            b.Click += (_, _) => Select(n == 0 ? "threeFinger" : "fourFinger");
-            fingerBtns[i] = b; Controls.Add(b);
+            int n = i; fingers[i].Caption = i == 0 ? "3-Finger Tap" : "4-Finger Tap"; fingers[i].SetBounds(252 + i * 130, 537, 122, 40);
+            fingers[i].Click += (_, _) => Select(n == 0 ? "threeFinger" : "fourFinger"); Controls.Add(fingers[i]);
         }
+        Controls.Add(new Rule { Bounds = new Rectangle(524, 108, 1, 460) });
 
-        var panel = new Panel { Location = new Point(500, 56), Size = new Size(390, 440), BackColor = Color.FromArgb(14, 14, 14) };
-        panel.Paint += (_, e) =>
-        {
-            using var br = new LinearGradientBrush(panel.ClientRectangle, Color.FromArgb(32, 32, 32), Color.FromArgb(6, 6, 6), 90f);
-            e.Graphics.FillRectangle(br, panel.ClientRectangle);
-            using var pen = new Pen(Color.FromArgb(60, 255, 255, 255)); e.Graphics.DrawRectangle(pen, 0, 0, panel.Width - 1, panel.Height - 1);
-            using var hi = new Pen(Color.FromArgb(140, 255, 255, 255)); e.Graphics.DrawLine(hi, 1, 0, panel.Width - 2, 0);
-        };
-        Controls.Add(panel);
-        heading.AutoSize = true; heading.UseMnemonic = false; heading.Font = new Font("Consolas", 12.5f, FontStyle.Bold); heading.Location = new Point(20, 18);
-        heading.BackColor = Color.Transparent; panel.Controls.Add(heading);
+        Controls.Add(new TrackedLabel { Caption = "PROGRAM", Fnt = Ui.Mono(22, FontStyle.Bold), Spacing = 11, Bounds = new Rectangle(552, 98, 420, 40) });
+        subtitle.Fnt = Ui.Mono(8.5f); subtitle.Color = Ui.Dim; subtitle.Spacing = 3.6f; subtitle.Bounds = new Rectangle(553, 144, 580, 18); Controls.Add(subtitle);
+        Controls.Add(new Rule { Bounds = new Rectangle(552, 176, 576, 1) });
+        seg.Items = new[] { ("Top Right", "topRight"), ("Top Left", "topLeft"), ("Bottom Right", "bottomRight"), ("Bottom Left", "bottomLeft") };
+        seg.Bounds = new Rectangle(552, 192, 576, 48); Controls.Add(seg);
+
+        pad.Picked += Select; seg.Picked += Select;
 
         for (int i = 0; i < 4; i++)
         {
-            int top = 66 + i * 90, row = i;
-            var lab = new Label { Text = RowNames[i], UseMnemonic = false, AutoSize = true, Location = new Point(20, top), ForeColor = Color.Silver, BackColor = Color.Transparent };
-            var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(24, 24, 24), ForeColor = Color.White, Location = new Point(20, top + 26), Width = 112 };
-            cb.Items.AddRange(new object[] { "- NONE", "APP", "URL", "SHELL" });
-            var tb = new TextBox { BorderStyle = BorderStyle.FixedSingle, BackColor = Color.Black, ForeColor = Color.White, Location = new Point(140, top + 26), Width = 150, Font = new Font("Consolas", 10f) };
-            var br = Flat("APPS", new Rectangle(298, top + 24, 72, 28));
-            cb.SelectedIndexChanged += (_, _) => { Refresh(row); Commit(); };
-            tb.TextChanged += (_, _) => Commit();
-            br.Click += (_, _) =>
-            {
-                using var pick = new AppPicker();
-                if (pick.ShowDialog(this) == DialogResult.OK && pick.Chosen != null) tb.Text = pick.Chosen;
-            };
-            combos[i] = cb; boxes[i] = tb; browses[i] = br;
-            rowControls[i] = new Control[] { lab, cb, tb, br };
-            panel.Controls.AddRange(rowControls[i]);
+            int y = 268 + i * 70, idx = i; var r = new Row();
+            var icon = new IconButton { Glyph = "\uE7C9", Pt = 13, Bounds = new Rectangle(552, y + 4, 40, 40), Cursor = Cursors.Default };
+            var t1 = new TrackedLabel { Caption = RowTitles[i].Item1, Fnt = Ui.Mono(11.5f, FontStyle.Bold), Bounds = new Rectangle(608, y + 6, 100, 22) };
+            var t2 = new TrackedLabel { Caption = RowTitles[i].Item2, Fnt = Ui.Mono(8.5f), Color = Ui.Dim, Spacing = .5f, Bounds = new Rectangle(608, y + 28, 102, 18) };
+            var div = new Rule { Bounds = new Rectangle(712, y + 4, 1, 40) };
+            r.Dd = new Dropdown { Items = TypeItems, Bounds = new Rectangle(728, y + 2, 124, 44) };
+            r.Box = new FieldBox { Bounds = new Rectangle(864, y + 2, 214, 44) };
+            r.Folder = new IconButton { Glyph = "\uE838", Pt = 12, Bounds = new Rectangle(1086, y + 2, 42, 44) };
+            var hair = new Rule { Bounds = new Rectangle(552, y + 58, 576, 1) };
+            r.All = i < 3 ? new Control[] { icon, t1, t2, div, r.Dd, r.Box, r.Folder, hair } : new Control[] { icon, t1, t2, div, r.Dd, r.Box, r.Folder };
+            Controls.AddRange(r.All);
+            r.Dd.Changed += _ => { Refresh(idx); Commit(); };
+            r.Box.Box.TextChanged += (_, _) => { Refresh(idx); Commit(); };
+            r.Folder.Click += (_, _) => { using var pick = new AppPicker(); if (pick.ShowDialog(this) == DialogResult.OK && pick.Chosen != null) r.Box.Box.Text = pick.Chosen; };
+            rows[i] = r;
         }
-        panel.Controls.Add(new Label { Text = "app / program path  .  link  .  command", AutoSize = true, Location = new Point(20, 418), ForeColor = Color.FromArgb(90, 90, 90), BackColor = Color.Transparent, Font = new Font("Consolas", 8f) });
+        Controls.Add(new Rule { Bounds = new Rectangle(552, 556, 576, 1) });
+        Controls.Add(new TrackedLabel { Caption = ">_   app name  \u00B7  link  \u00B7  terminal command", Fnt = Ui.Mono(9.5f), Color = Ui.Dim, Spacing = .8f, Bounds = new Rectangle(556, 574, 560, 18) });
         Select("topRight");
     }
 
-    static Button Flat(string text, Rectangle r)
-    {
-        var b = new Button { Text = text, UseMnemonic = false, Bounds = r, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.White, Font = new Font("Consolas", 8.5f, FontStyle.Bold) };
-        b.FlatAppearance.BorderColor = Color.FromArgb(110, 110, 110); b.FlatAppearance.MouseOverBackColor = Color.FromArgb(55, 55, 55);
-        return b;
-    }
-
-    public string Selected => selected;
-
     public void Select(string key)
     {
-        selected = key; pad.Invalidate();
-        heading.Text = Names[key] + "  //  PROGRAM";
-        loading = true;
+        loading = true; selected = key; pad.Selected = key;
+        seg.SelectedKey = PadView.Corners.Contains(key) ? key : null;
+        fingers[0].Selected = key == "threeFinger"; fingers[1].Selected = key == "fourFinger";
+        subtitle.Caption = PadView.Corners.Contains(key) ? "ASSIGN ACTIONS TO A TRACKPAD GESTURE" : Names[key] + "  \u00B7  ASSIGN ACTIONS"; subtitle.Invalidate();
         Config.Current.Corners.TryGetValue(key, out var acts);
+        bool finger = key.EndsWith("Finger");
         for (int i = 0; i < 4; i++)
         {
             var a = i == 3 ? acts?.Hold : acts?.Action(i + 1);
-            combos[i].SelectedIndex = Math.Max(0, Array.IndexOf(Types, a?.Type));
-            boxes[i].Text = a?.Value ?? "";
+            rows[i].Dd.Selected = Math.Max(0, Array.IndexOf(Types, a?.Type));
+            rows[i].Box.Box.Text = a?.Value ?? "";
             Refresh(i);
         }
-        bool finger = key.EndsWith("Finger");
-        foreach (var c in rowControls[3]) c.Visible = !finger;
-        for (int i = 0; i < 2; i++) fingerBtns[i].FlatAppearance.BorderColor = (i == 0 ? "threeFinger" : "fourFinger") == key ? Color.White : Color.FromArgb(110, 110, 110);
+        foreach (var c in rows[3].All) c.Visible = !finger;
         loading = false;
+        if (!finger) Refresh(3);
     }
 
     void Refresh(int i)
     {
-        bool on = Types[combos[i].SelectedIndex] != null;
-        boxes[i].Enabled = on; browses[i].Visible = Types[combos[i].SelectedIndex] == "app" && !(i == 3 && selected.EndsWith("Finger"));
+        var r = rows[i]; var t = Types[r.Dd.Selected];
+        r.Box.Box.Enabled = t != null;
+        r.Box.Placeholder = t switch { "app" => "App name", "url" => "https://...", "shell" => "command", _ => "" };
+        r.Folder.Visible = t == "app" && !(i == 3 && selected.EndsWith("Finger"));
+        r.Box.Glyph = t switch { "app" => "\uE71D", "url" => "\uE774", "shell" => "\uE756", _ => "" };
+        r.Box.Icon = null;
+        if (t == "app" && File.Exists(r.Box.Box.Text)) { try { using var ic = Icon.ExtractAssociatedIcon(r.Box.Box.Text); r.Box.Icon = ic?.ToBitmap(); } catch { } }
+        r.Box.Invalidate();
     }
 
     void Commit()
@@ -128,113 +407,16 @@ sealed class SettingsForm : Form
         var acts = new CornerActions();
         for (int i = 0; i < 4; i++)
         {
-            var t = Types[combos[i].SelectedIndex]; var v = boxes[i].Text.Trim();
+            var t = Types[rows[i].Dd.Selected]; var v = rows[i].Box.Box.Text.Trim();
             if (t == null || v.Length == 0) continue;
             var a = new CornerAction { Type = t, Value = v };
             switch (i) { case 0: acts.Single = a; break; case 1: acts.Double = a; break; case 2: acts.Triple = a; break; default: acts.Hold = a; break; }
         }
-        Config.Current.Corners[selected] = acts;
-        Config.Current.Save();
-        pad.Invalidate();
-    }
-
-    // ---------- the trackpad schematic ----------
-    sealed class Pad : Control
-    {
-        readonly SettingsForm owner;
-        public Pad(SettingsForm o) { owner = o; DoubleBuffered = true; BackColor = Color.Black; }
-        Rectangle Slab => new(18, 14, Width - 36, Height - 48);
-
-        PointF Center(string k)
-        {
-            var p = Slab;
-            return k switch
-            {
-                "edgeTop" => new(p.Left + p.Width / 2f, p.Top + 48),
-                "edgeBottom" => new(p.Left + p.Width / 2f, p.Bottom - 48),
-                "edgeLeft" => new(p.Left + 30, p.Top + p.Height / 2f + 14),
-                "edgeRight" => new(p.Right - 30, p.Top + p.Height / 2f + 14),
-                _ => new(k.EndsWith("Left") ? p.Left + 52 : p.Right - 52, k.StartsWith("top") ? p.Top + 52 : p.Bottom - 52),
-            };
-        }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            foreach (var k in Edges) if (Dist(e.Location, Center(k)) < 20) { owner.Select(k); return; }
-            foreach (var k in Corners) if (Dist(e.Location, Center(k)) < 36) { owner.Select(k); return; }
-        }
-        static double Dist(Point a, PointF b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
-
-        void Sphere(Graphics g, PointF c, float r, bool sel)
-        {
-            var rect = new RectangleF(c.X - r, c.Y - r, 2 * r, 2 * r);
-            using (var sh = new SolidBrush(Color.FromArgb(sel ? 90 : 160, sel ? Color.White : Color.Black)))
-                g.FillEllipse(sh, rect.X - (sel ? 4 : 0), rect.Y + (sel ? -4 : r * 0.28f), rect.Width + (sel ? 8 : 0), rect.Height + (sel ? 8 : 0));
-            using var path = new GraphicsPath(); path.AddEllipse(rect);
-            using var pg = new PathGradientBrush(path)
-            {
-                CenterPoint = new PointF(c.X - r * 0.35f, c.Y - r * 0.4f),
-                CenterColor = sel ? Color.White : Color.FromArgb(150, 150, 150),
-                SurroundColors = new[] { sel ? Color.FromArgb(70, 70, 70) : Color.FromArgb(6, 6, 6) },
-            };
-            g.FillPath(pg, path);
-            using (var rim = new Pen(Color.FromArgb(60, 255, 255, 255))) g.DrawEllipse(rim, rect);
-            using var gloss = new SolidBrush(Color.FromArgb(sel ? 190 : 95, 255, 255, 255));
-            g.FillEllipse(gloss, c.X - r * 0.62f, c.Y - r * 0.62f, r * 0.62f, r * 0.34f);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-            var p = Slab; const int depth = 10;
-            using (var wall = Round(new Rectangle(p.X, p.Y + depth, p.Width, p.Height), 30))
-            {
-                using var wb = new LinearGradientBrush(new Rectangle(p.X, p.Y, p.Width, p.Height + depth), Color.FromArgb(26, 26, 26), Color.Black, 90f);
-                g.FillPath(wb, wall); using var wp = new Pen(Color.FromArgb(40, 255, 255, 255)); g.DrawPath(wp, wall);
-            }
-            using var face = Round(p, 30);
-            using (var fb = new LinearGradientBrush(p, Color.FromArgb(54, 54, 54), Color.FromArgb(8, 8, 8), 90f)) g.FillPath(fb, face);
-            var clip = g.Clip; g.SetClip(face, CombineMode.Intersect);
-            using (var grid = new Pen(Color.FromArgb(14, 255, 255, 255)))
-            {
-                for (int x = p.Left; x < p.Right; x += 28) g.DrawLine(grid, x, p.Top, x, p.Bottom);
-                for (int y = p.Top; y < p.Bottom; y += 28) g.DrawLine(grid, p.Left, y, p.Right, y);
-            }
-            using (var sheen = new LinearGradientBrush(new Rectangle(p.X, p.Y, p.Width, p.Height / 2), Color.FromArgb(28, 255, 255, 255), Color.Transparent, 90f))
-                g.FillRectangle(sheen, p.X, p.Y, p.Width, p.Height / 2);
-            g.Clip = clip;
-            using (var rim = new Pen(Color.FromArgb(50, 255, 255, 255))) g.DrawPath(rim, face);
-            g.SetClip(new Rectangle(p.X, p.Y, p.Width, 36));
-            using (var hi = Round(new Rectangle(p.X + 1, p.Y + 1, p.Width - 2, p.Height - 2), 29)) using (var hp = new Pen(Color.FromArgb(140, 255, 255, 255), 1.4f)) g.DrawPath(hp, hi);
-            g.ResetClip();
-
-            using var f = new Font("Consolas", 8f, FontStyle.Bold); using var tb = new SolidBrush(Color.FromArgb(115, 255, 255, 255));
-            var cen = new StringFormat { Alignment = StringAlignment.Center };
-            g.DrawString("VOL\n^ v", f, tb, new RectangleF(p.Left + 6, p.Top + p.Height / 2f - 38, 48, 30), cen);
-            g.DrawString("BRIGHT\n^ v", f, tb, new RectangleF(p.Right - 58, p.Top + p.Height / 2f - 38, 52, 30), cen);
-            g.DrawString(Engine.TopMode == "keyboard" ? "KEYBOARD  < >" : "TRACKS  < >", f, tb, new RectangleF(p.Left + p.Width / 2f - 80, p.Top + 10, 160, 14), cen);
-            g.DrawString("DESKTOPS  < >", f, tb, new RectangleF(p.Left + p.Width / 2f - 80, p.Bottom - 26, 160, 14), cen);
-
-            foreach (var k in Edges)
-            {
-                bool sel = k == owner.selected; var c = Center(k); Sphere(g, c, 13, sel);
-                Config.Current.Corners.TryGetValue(k, out var ca);
-                Dot(g, c.X, c.Y, (ca?.MaxLevel ?? 0) > 0 || ca?.Hold != null, sel);
-            }
-            foreach (var k in Corners)
-            {
-                bool sel = k == owner.selected; var c = Center(k); Sphere(g, c, 26, sel);
-                Config.Current.Corners.TryGetValue(k, out var ca);
-                for (int i = 1; i <= 4; i++) Dot(g, c.X - 18 + (i - 1) * 11 + 3, c.Y, (i == 4 ? ca?.Hold : ca?.Action(i)) != null, sel);
-            }
-        }
-        static void Dot(Graphics g, float x, float y, bool on, bool sel)
-        {
-            var ink = sel ? Color.Black : Color.White; var r = new RectangleF(x - 3, y - 3, 6, 6);
-            if (on) { using var b = new SolidBrush(Color.FromArgb(220, ink)); g.FillEllipse(b, r); }
-            else { using var pn = new Pen(Color.FromArgb(90, ink)); g.DrawEllipse(pn, r); }
-        }
-        static GraphicsPath Round(Rectangle r, int rad) => Hud.Round(r, rad);
+        Config.Current.Corners[selected] = acts; Config.Current.Save();
+        pad.Invalidate(); header.Dot = Ui.Cream; header.Invalidate();
+        var t0 = new System.Windows.Forms.Timer { Interval = 600 };
+        t0.Tick += (_, _) => { t0.Stop(); t0.Dispose(); header.Dot = Ui.Green; header.Invalidate(); };
+        t0.Start();
     }
 }
 
